@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sadguru Whispers Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&family=Lora:ital,wght@0,400;0,500;1,500&family=Playfair+Display:ital,wght@0,400;0,500;1,500&family=Lato:wght@300&family=Inter:wght@400;500;600;700&family=Josefin+Sans:ital,wght@0,300;1,700&family=Jost:ital,wght@0,300;0,600;1,600&family=Poppins:ital,wght@0,300;0,400;0,600;1,600&display=swap" rel="stylesheet" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5aa6'/%3E%3Cpath d='M16 4c3 4 4.8 6.4 4.8 9.3a4.8 4.8 0 0 1-9.6 0C11.2 10.4 13 8 16 4z' fill='%23fbbf24'/%3E%3Cpath d='M5.5 19h21c0 4.2-4.7 7.6-10.5 7.6S5.5 23.2 5.5 19z' fill='white'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <span class="brand-mark" title="Sadguru Whispers">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="flameG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+          </defs>
+          <path d="M16 3.5c3.2 4.1 5.2 6.7 5.2 9.8a5.2 5.2 0 0 1-10.4 0c0-3.1 2-5.7 5.2-9.8z" fill="url(#flameG)"/>
+          <path d="M16 9.2c1.4 1.9 2.3 3.1 2.3 4.4a2.3 2.3 0 0 1-4.6 0c0-1.3.9-2.5 2.3-4.4z" fill="#fff8dc"/>
+          <path d="M4.5 19.5h23c0 4.4-5.1 8-11.5 8s-11.5-3.6-11.5-8z" fill="#fff"/>
+          <path d="M7.5 22.2c2.4 1.5 5.2 2.2 8.5 2.2s6.1-.7 8.5-2.2" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-linecap="round"/>
+        </svg>
+        <img src="logo.png" alt="Sadguru Whispers logo" onerror="this.remove()" />
+      </span>
+      <div>
+        <div class="brand-name">Sadguru Whispers <span class="brand-tag">Studio</span></div>
+        <div class="brand-sub">Create, review and export quote images</div>
+      </div>
+    </div>
+    <ol class="flow" aria-label="Workflow">
+      <li><span>1</span> Compose</li>
+      <li><span>2</span> Generate</li>
+      <li><span>3</span> Approve</li>
+      <li><span>4</span> Export</li>
+    </ol>
+  </header>
+
+  <div class="app">
+    <!-- ============ CONTROLS ============ -->
+    <aside class="panel">
+      <section class="step">
+        <div class="step-head"><span class="step-no">1</span><h2>Whisper</h2></div>
+        <textarea id="whisper" rows="5" placeholder="What have you done with your time with your Guru? Be accountable for every moment."></textarea>
+        <p class="hint">Press Enter for a line break. Text auto-fits every layout.</p>
+      </section>
+
+      <section class="step">
+        <div class="step-head"><span class="step-no">2</span><h2>Images</h2><span class="optional">Optional</span></div>
+        <label class="drop" id="drop">
+          <input type="file" id="fileInput" accept="image/*" multiple hidden />
+          <span class="drop-icon" data-icon="upload"></span>
+          <strong>Click to upload or drag &amp; drop</strong>
+          <span>JPG, PNG or WEBP · multiple files</span>
+        </label>
+        <div class="drive">
+          <label for="driveLinks" class="label">Google Drive <span class="label-note">folder link or file links, one per line</span></label>
+          <textarea id="driveLinks" rows="2" placeholder="https://drive.google.com/drive/folders/…"></textarea>
+          <div class="drive-row">
+            <button class="btn secondary" id="addDrive" data-icon="link">Add from Google Drive</button>
+            <label class="pick-field">From a folder, pick
+              <select id="pickCount">
+                <option value="5">best 5</option>
+                <option value="8" selected>best 8</option>
+                <option value="12">best 12</option>
+                <option value="20">best 20</option>
+                <option value="all">all</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint">Share as “Anyone with the link”. For a folder, the photos that suit your pattern best (calm space for the whisper, subject below) are picked automatically.</p>
+        </div>
+        <div id="imageList" class="image-list"></div>
+      </section>
+
+      <section class="step">
+        <div class="step-head"><span class="step-no">3</span><h2>Layouts</h2></div>
+        <div class="sub-head">
+          <span class="label">Reference designs</span>
+          <button class="btn secondary small" id="addTpl" data-icon="plus">Add reference</button>
+          <input type="file" id="tplInput" accept="image/*" multiple hidden />
+        </div>
+        <div id="tplList" class="tpl-list">
+          <p class="hint">Add a finished post as a reference. Every idea follows its pattern. A new reference replaces the old one, and references are not saved after you close the page.</p>
+        </div>
+        <p class="auto-note"><span data-icon="sparkles"></span><span><b>No fixed layouts.</b> Without a reference, ideas mix 8 design styles (centred serif, glass card, bold statement, accent bar, quote mark, highlighter, thin frame, underlined) with different images — your photos, soft-focus / golden / twilight versions, and realistic painted backgrounds. With a reference ticked, ideas follow its pattern. Tip: wrap words in *stars* to choose the highlighted phrase.</span></p>
+      </section>
+
+      <section class="step">
+        <div class="step-head"><span class="step-no">4</span><h2>Branding &amp; size</h2></div>
+        <div class="row">
+          <label class="field">Header text
+            <input type="text" id="brandText" value="SADGURU WHISPERS" />
+          </label>
+          <label class="field">Size
+            <select id="sizeSelect">
+              <option value="1080x1080">Square · 1080×1080</option>
+              <option value="1080x1350">Portrait · 1080×1350</option>
+              <option value="1080x1920">Story · 1080×1920</option>
+            </select>
+          </label>
+        </div>
+        <label class="field file-field"><span>Logo <span class="label-note">· optional, transparent PNG works best</span></span>
+          <input type="file" id="logoInput" accept="image/*" />
+        </label>
+        <div id="logoPreview" class="logo-preview"></div>
+      </section>
+
+      <div class="panel-foot">
+        <button class="btn primary lg block" id="startBtn" data-icon="sparkles">Generate ideas</button>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </div>
+    </aside>
+
+    <!-- ============ RESULTS ============ -->
+    <main class="main">
+      <section class="surface">
+        <div class="section-head">
+          <div class="section-title">
+            <h2>Approved</h2>
+            <span id="approvedCount" class="count">0</span>
+          </div>
+          <div class="actions">
+            <button class="btn subtle" id="clearApproved" data-icon="x">Clear</button>
+            <button class="btn primary" id="downloadZip" data-icon="download" disabled>Download ZIP</button>
+          </div>
+        </div>
+        <div id="approvedList" class="approved-list">
+          <p class="empty">Approved images will appear here.</p>
+        </div>
+      </section>
+
+      <section class="surface">
+        <div class="section-head">
+          <div class="section-title">
+            <h2>Ideas</h2>
+            <span id="resultCount" class="count">0</span>
+          </div>
+          <div class="actions">
+            <button class="btn secondary" id="moreIdeas" data-icon="refresh"><span>More ideas</span></button>
+            <button class="btn secondary" id="approveAll" data-icon="check-all">Approve all</button>
+            <button class="btn subtle" id="clearResults" data-icon="trash">Clear</button>
+          </div>
+        </div>
+        <div id="results" class="grid">
+          <p class="empty">Write a whisper and press <b>Generate ideas</b>.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden>
+    <img alt="Preview" />
+    <div class="lb-actions">
+      <button class="btn secondary on-dark" data-lb="reject" data-icon="x">Reject</button>
+      <button class="btn primary" data-lb="approve" data-icon="check">Approve</button>
+    </div>
+  </div>
+
+  <div id="tplEditor" class="modal" hidden>
+    <div class="modal-box" role="dialog" aria-label="Template editor">
+      <div class="stage-wrap">
+        <div id="stage" class="stage">
+          <canvas id="stageCanvas"></canvas>
+          <div class="box text-box" id="boxText"><span>Whisper</span></div>
+          <div class="box photo-box" id="boxPhoto" hidden><span>Photo</span></div>
+          <div id="eraseBoxes"></div>
+        </div>
+      </div>
+      <div class="editor-side">
+        <div class="editor-head">
+          <h3>Template settings</h3>
+          <p>Review the automatic placement and adjust if needed.</p>
+        </div>
+
+        <label class="field">Name <input type="text" id="tplName" /></label>
+
+        <div class="field">Old text on template
+          <p class="hint" id="eraseInfo"></p>
+          <div class="seg-btns">
+            <button class="btn secondary small" id="findText" data-icon="scan">Find &amp; remove</button>
+            <button class="btn subtle small" id="clearErase" data-icon="undo">Restore</button>
+          </div>
+        </div>
+
+        <div class="field">Auto-detect areas
+          <div class="seg-btns">
+            <button class="btn secondary small" id="detectBoth" data-icon="layout">Whisper + photo</button>
+            <button class="btn secondary small" id="detectText" data-icon="type">Whisper only</button>
+          </div>
+        </div>
+
+        <div class="field">Draw manually
+          <div class="seg">
+            <label><input type="radio" name="drawMode" value="text" checked /> Whisper</label>
+            <label><input type="radio" name="drawMode" value="photo" /> Photo</label>
+            <label><input type="radio" name="drawMode" value="erase" /> Erase</label>
+          </div>
+          <p class="hint">Drag on the image to draw the selected area.</p>
+        </div>
+
+        <div class="field photo-opts">
+          <label class="check"><input type="checkbox" id="tplPhotoBehind" /> Photo behind template (PNG with transparent window)</label>
+          <button class="btn subtle small" id="clearPhoto" data-icon="x">Remove photo area</button>
+        </div>
+
+        <div class="row">
+          <label class="field">Align
+            <select id="tplAlign"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
+          </label>
+          <label class="field">Vertical
+            <select id="tplValign"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select>
+          </label>
+        </div>
+
+        <div class="field"><span>Text style <span class="label-note">· picked automatically</span></span>
+          <p class="hint" id="autoInfo"></p>
+        </div>
+
+        <label class="check"><input type="checkbox" id="tplBrand" /> Also add header text &amp; logo</label>
+
+        <div class="modal-actions">
+          <button class="btn secondary" id="tplCancel">Cancel</button>
+          <button class="btn primary" id="tplSave" data-icon="check">Save template</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4145 @@
+/* Sadguru Whispers Studio
+ * Whisper + images × templates/layouts → auto-styled ideas → approve → ZIP.
+ */
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // Text styles (font + colours)
+  // ---------------------------------------------------------------------------
+  const STYLES = [
+    { id: 'classic', name: 'Classic Brown', family: 'IM Fell English', weight: 400, onLight: '#96643a', onDark: '#f6ead8', panel: '#efe7dc', on: true },
+    { id: 'elegant', name: 'Elegant Serif', family: 'Cormorant Garamond', weight: 600, onLight: '#4a3423', onDark: '#ffffff', panel: '#f6f1ea', on: true },
+    { id: 'saffron', name: 'Saffron', family: 'Playfair Display', weight: 500, onLight: '#b5541c', onDark: '#ffd9a8', panel: '#fbf3e6', on: false },
+    { id: 'clean', name: 'Clean Sans', family: 'Lato', weight: 300, onLight: '#2f2a26', onDark: '#ffffff', panel: '#ffffff', on: false },
+    { id: 'ink', name: 'Soft Ink', family: 'Lora', weight: 500, onLight: '#2f2a26', onDark: '#ffffff', panel: '#ffffff', on: false },
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Layouts. Each draws background + image + overlays and returns where the
+  // text, header and logo go. Boxes are fractions of width/height.
+  // ---------------------------------------------------------------------------
+  const LAYOUTS = [
+    {
+      id: 'text-left', name: 'Text left (classic)', on: true,
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, 1, 0.5);
+        hGradient(ctx, W, H, s.panel, 'left');
+        return { text: { x: .065, y: .16, w: .46, h: .55, align: 'left', valign: 'top' }, dark: false, brand: 'top-right', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'text-right', name: 'Text right', on: true,
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, 0, 0.5);
+        hGradient(ctx, W, H, s.panel, 'right');
+        return { text: { x: .475, y: .16, w: .46, h: .55, align: 'right', valign: 'top' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'text-top', name: 'Text top', on: false,
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, 0.5, 1);
+        vGradient(ctx, W, H, s.panel, 'top');
+        return { text: { x: .08, y: .1, w: .84, h: .32, align: 'center', valign: 'top' }, dark: false, brand: 'bottom-right', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'text-bottom', name: 'Text bottom (dark)', on: true,
+      draw(ctx, W, H, img) {
+        drawCover(ctx, img, 0, 0, W, H, 0.5, 0.2);
+        vGradient(ctx, W, H, '#140c05', 'bottom', .88);
+        return { text: { x: .08, y: .6, w: .84, h: .28, align: 'center', valign: 'bottom' }, dark: true, brand: 'top-right', logo: 'top-left' };
+      },
+    },
+    {
+      id: 'center', name: 'Center overlay', on: false,
+      draw(ctx, W, H, img) {
+        drawCover(ctx, img, 0, 0, W, H, 0.5, 0.5);
+        ctx.fillStyle = 'rgba(20,12,5,0.55)';
+        ctx.fillRect(0, 0, W, H);
+        return { text: { x: .1, y: .22, w: .8, h: .56, align: 'center', valign: 'middle' }, dark: true, brand: 'top-center', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'split', name: 'Split panel', on: false,
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel;
+        ctx.fillRect(0, 0, W, H);
+        drawCover(ctx, img, W * .5, 0, W * .5, H, 0.5, 0.5);
+        return { text: { x: .06, y: .14, w: .39, h: .7, align: 'left', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'framed', name: 'Photo + caption', on: false,
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel;
+        ctx.fillRect(0, 0, W, H);
+        drawCover(ctx, img, 0, 0, W, H * .6, 0.5, 0.3);
+        return { text: { x: .08, y: .64, w: .84, h: .25, align: 'center', valign: 'middle' }, dark: false, brand: 'top-right-on-photo', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'circle', name: 'Circle portrait',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const r = Math.min(W, H) * .23, cx = W / 2, cy = H * .1 + r + W * .03;
+        ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+        drawCover(ctx, img, cx - r, cy - r, r * 2, r * 2, .5, .3); ctx.restore();
+        ctx.strokeStyle = rgba(s.onLight, .35); ctx.lineWidth = W * .004;
+        ctx.beginPath(); ctx.arc(cx, cy, r + W * .02, 0, Math.PI * 2); ctx.stroke();
+        const top = (cy + r) / H + .06;
+        return { text: { x: .1, y: top, w: .8, h: .9 - top, align: 'center', valign: 'top' }, dark: false, brand: 'top-right', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'arch', name: 'Arch window',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const x = W * .07, y = H * .1, w = W * .42, h = H * .8, r = w / 2;
+        ctx.save(); ctx.beginPath();
+        ctx.moveTo(x, y + h); ctx.lineTo(x, y + r); ctx.arc(x + r, y + r, r, Math.PI, 0); ctx.lineTo(x + w, y + h); ctx.closePath();
+        ctx.clip(); drawCover(ctx, img, x, y, w, h, .5, .3); ctx.restore();
+        return { text: { x: .55, y: .18, w: .38, h: .64, align: 'left', valign: 'middle' }, dark: false, brand: 'top-right', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'polaroid', name: 'Polaroid',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const fw = W * .58, fh = Math.min(H * .58, fw * 1.12), fx = (W - fw) / 2, fy = H * .08, pad = fw * .05;
+        ctx.save();
+        ctx.translate(fx + fw / 2, fy + fh / 2); ctx.rotate(-.035); ctx.translate(-fw / 2, -fh / 2);
+        ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = W * .03; ctx.shadowOffsetY = W * .01;
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, fw, fh);
+        ctx.shadowColor = 'transparent';
+        drawCover(ctx, img, pad, pad, fw - pad * 2, fh - pad * 3.2, .5, .3);
+        ctx.restore();
+        const top = (fy + fh) / H + .06;
+        return { text: { x: .14, y: top, w: .72, h: .93 - top, align: 'center', valign: 'top' }, dark: false, brand: 'top-left', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'inset-frame', name: 'Framed photo',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const m = W * .06;
+        drawCover(ctx, img, m, m, W - m * 2, H - m * 2, .5, .3);
+        const g = ctx.createLinearGradient(0, H - m, 0, H * .4);
+        g.addColorStop(0, 'rgba(15,10,5,.85)'); g.addColorStop(1, 'rgba(15,10,5,0)');
+        ctx.fillStyle = g; ctx.fillRect(m, H * .4, W - m * 2, H * .6 - m);
+        return { text: { x: .12, y: .6, w: .76, h: .27, align: 'center', valign: 'bottom' }, dark: true, brand: 'top-center', logo: 'bottom-left', brandColor: rgba(s.onLight, .75) };
+      },
+    },
+    {
+      id: 'diagonal', name: 'Diagonal cut',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        ctx.save(); ctx.beginPath();
+        ctx.moveTo(W * .5, 0); ctx.lineTo(W, 0); ctx.lineTo(W, H); ctx.lineTo(W * .72, H); ctx.closePath();
+        ctx.clip(); drawCover(ctx, img, W * .5, 0, W * .5, H, .5, .3); ctx.restore();
+        ctx.strokeStyle = rgba(s.onLight, .8); ctx.lineWidth = W * .006;
+        ctx.beginPath(); ctx.moveTo(W * .47, 0); ctx.lineTo(W * .69, H); ctx.stroke();
+        return { text: { x: .065, y: .18, w: .4, h: .62, align: 'left', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'quote-mark', name: 'Big quote mark',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = rgba(s.onLight, .16);
+        ctx.font = `700 ${Math.round(W * .42)}px Georgia, serif`; ctx.textBaseline = 'top';
+        ctx.fillText('\u201C', W * .06, -W * .02);
+        if (!img._plain) { // small round photo at the bottom
+          const r = Math.min(W, H) * .075, cx = W / 2, cy = H * .83;
+          ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+          drawCover(ctx, img, cx - r, cy - r, r * 2, r * 2, .5, .3); ctx.restore();
+          ctx.strokeStyle = rgba(s.onLight, .5); ctx.lineWidth = W * .004;
+          ctx.beginPath(); ctx.arc(cx, cy, r + W * .012, 0, Math.PI * 2); ctx.stroke();
+        }
+        return { text: { x: .12, y: .22, w: .76, h: img._plain ? .6 : .46, align: 'center', valign: 'middle' }, dark: false, brand: 'top-right', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'editorial', name: 'Editorial',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        drawCover(ctx, img, 0, 0, W, H * .55, .5, .3);
+        ctx.fillStyle = s.onLight; ctx.fillRect(W * .08, H * .615, W * .09, W * .007);
+        return { text: { x: .08, y: .65, w: .84, h: .27, align: 'left', valign: 'top' }, dark: false, brand: 'top-left', logo: 'bottom-right', brandColor: 'rgba(255,255,255,.9)' };
+      },
+    },
+    {
+      id: 'frosted', name: 'Frosted card',
+      draw(ctx, W, H, img, s) {
+        // soft blurred photo: draw tiny, then scale up
+        const t = document.createElement('canvas');
+        t.width = 40; t.height = Math.max(1, Math.round(40 * H / W));
+        drawCover(t.getContext('2d'), img, 0, 0, t.width, t.height, .5, .4);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(t, 0, 0, W, H);
+        ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(0, 0, W, H);
+        const cx = W * .1, cy = H * .27, cw = W * .8, ch = H * .46;
+        ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.2)'; ctx.shadowBlur = W * .04; ctx.shadowOffsetY = W * .01;
+        ctx.fillStyle = rgba(s.panel, .86); roundRect(ctx, cx, cy, cw, ch, W * .03); ctx.fill(); ctx.restore();
+        return { text: { x: .16, y: .32, w: .68, h: .36, align: 'center', valign: 'middle' }, dark: false, brand: 'top-center', logo: 'bottom-center', brandColor: 'rgba(255,255,255,.9)' };
+      },
+    },
+    {
+      id: 'duotone', name: 'Duotone',
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, .5, .35);
+        ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = toHex(mix(hexRgb(s.onLight), [0, 0, 0], .25)); ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(0, 0, W, H);
+        return { text: { x: .12, y: .28, w: .76, h: .44, align: 'center', valign: 'middle' }, dark: true, brand: 'top-center', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'card-on-photo', name: 'Card on photo',
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, .5, .3);
+        const cx = W * .06, cy = H * .58, cw = W * .64, ch = H * .35;
+        ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = W * .03; ctx.shadowOffsetY = W * .008;
+        ctx.fillStyle = rgba(s.panel, .96); roundRect(ctx, cx, cy, cw, ch, W * .018); ctx.fill(); ctx.restore();
+        ctx.fillStyle = s.onLight; ctx.fillRect(cx, cy + ch * .15, W * .008, ch * .7);
+        return { text: { x: .1, y: .62, w: .56, h: .27, align: 'left', valign: 'middle' }, dark: false, brand: 'top-right', logo: 'top-left', brandColor: 'rgba(255,255,255,.9)' };
+      },
+    },
+    // ----- Graphic layouts -----
+    {
+      id: 'mandala', name: 'Mandala',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const m = Math.min(W, H), r = m * .15, cx = W / 2, cy = H * .3;
+        petalRing(ctx, cx, cy, r * 1.15, 36, r * .55, r * .12, rgba(s.onLight, .1), Math.PI / 36);
+        petalRing(ctx, cx, cy, r * 1.08, 24, r * .48, r * .17, rgba(s.onLight, .18));
+        dotRing(ctx, cx, cy, r * 1.85, 72, m * .004, rgba(s.onLight, .35));
+        dotRing(ctx, cx, cy, r * 1.97, 36, m * .0065, rgba(s.onLight, .25));
+        photoCircle(ctx, img, cx, cy, r, s.panel, m * .012);
+        const top = (cy + r * 2) / H + .03;
+        return { text: { x: .1, y: top, w: .8, h: .93 - top, align: 'center', valign: 'top' }, dark: false, brand: 'top-right', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'lotus', name: 'Lotus',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        roundRect(ctx, W * .12, H * .07, W * .76, H * .45, W * .04);
+        ctx.save(); ctx.clip(); drawCover(ctx, img, W * .12, H * .07, W * .76, H * .45, .5, .3); ctx.restore();
+        drawLotus(ctx, W / 2, H * .985, W * .36, s.onLight, .22);
+        return { text: { x: .1, y: .56, w: .8, h: .25, align: 'center', valign: 'middle' }, dark: false, brand: 'top-right-on-photo', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'sunburst', name: 'Sunburst',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const m = Math.min(W, H), cx = W / 2, cy = H * .32, R = Math.hypot(W, H);
+        ctx.fillStyle = rgba(s.onLight, .07);
+        for (let i = 0; i < 36; i += 2) {
+          const a0 = i * Math.PI / 18, a1 = (i + 1) * Math.PI / 18;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R); ctx.lineTo(cx + Math.cos(a1) * R, cy + Math.sin(a1) * R); ctx.fill();
+        }
+        photoCircle(ctx, img, cx, cy, m * .19, s.panel, m * .02);
+        return { text: { x: .1, y: (cy + m * .19) / H + .07, w: .8, h: .9 - ((cy + m * .19) / H + .07), align: 'center', valign: 'top' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'ornate', name: 'Ornate border',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const acc = s.onLight, m1 = W * .04, m2 = W * .056;
+        ctx.strokeStyle = acc; ctx.lineWidth = W * .004; ctx.strokeRect(m1, m1, W - m1 * 2, H - m1 * 2);
+        ctx.lineWidth = W * .0015; ctx.strokeRect(m2, m2, W - m2 * 2, H - m2 * 2);
+        for (const [x, y] of [[m1, m1], [W - m1, m1], [m1, H - m1], [W - m1, H - m1]]) diamond(ctx, x, y, W * .018, acc);
+        ctx.save(); ctx.beginPath(); ctx.ellipse(W / 2, H * .28, W * .16, H * .18, 0, 0, Math.PI * 2); ctx.clip();
+        drawCover(ctx, img, W * .34, H * .1, W * .32, H * .36, .5, .3); ctx.restore();
+        ctx.strokeStyle = acc; ctx.lineWidth = W * .003;
+        ctx.beginPath(); ctx.ellipse(W / 2, H * .28, W * .172, H * .192, 0, 0, Math.PI * 2); ctx.stroke();
+        // divider:  ——— ◆ ———
+        ctx.lineWidth = W * .002; ctx.beginPath();
+        ctx.moveTo(W * .36, H * .515); ctx.lineTo(W * .48, H * .515); ctx.moveTo(W * .52, H * .515); ctx.lineTo(W * .64, H * .515); ctx.stroke();
+        diamond(ctx, W / 2, H * .515, W * .01, acc);
+        return { text: { x: .14, y: .55, w: .72, h: .33, align: 'center', valign: 'middle' }, dark: false, brand: 'none', logo: 'none' };
+      },
+    },
+    {
+      id: 'hexagon', name: 'Hexagon',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const m = Math.min(W, H), r = m * .27, cx = W * .31, cy = H * .5;
+        ctx.strokeStyle = rgba(s.onLight, .22); ctx.lineWidth = m * .003;
+        for (const [dx, dy] of [[1.75, -1.05], [1.75, 1.05], [0, -2.1], [0, 2.1], [-1.75, -1.05], [-1.75, 1.05]]) {
+          polyPath(ctx, cx + dx * r * .58, cy + dy * r * .58, r * .32, 6, Math.PI / 6); ctx.stroke();
+        }
+        polyPath(ctx, cx, cy, r, 6, Math.PI / 6);
+        ctx.save(); ctx.clip(); drawCover(ctx, img, cx - r, cy - r, r * 2, r * 2, .5, .3); ctx.restore();
+        polyPath(ctx, cx, cy, r * 1.06, 6, Math.PI / 6); ctx.strokeStyle = s.onLight; ctx.lineWidth = m * .005; ctx.stroke();
+        return { text: { x: .6, y: .2, w: .34, h: .6, align: 'left', valign: 'middle' }, dark: false, brand: 'top-right', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'waves', name: 'Waves',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        const wave = (y0, amp, join = false) => {
+          ctx[join ? 'lineTo' : 'moveTo'](W, y0);
+          for (let i = 4; i >= 0; i--) ctx.quadraticCurveTo(W * (i + .5) / 4, y0 + (i % 2 ? amp : -amp), W * i / 4, y0);
+        };
+        ctx.save(); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W, 0); wave(H * .52, H * .025, true); ctx.closePath(); ctx.clip();
+        drawCover(ctx, img, 0, 0, W, H * .56, .5, .3); ctx.restore();
+        ctx.strokeStyle = rgba(s.onLight, .6); ctx.lineWidth = W * .004; ctx.beginPath(); wave(H * .56, H * .022); ctx.stroke();
+        ctx.strokeStyle = rgba(s.onLight, .25); ctx.beginPath(); wave(H * .59, H * .02); ctx.stroke();
+        return { text: { x: .1, y: .63, w: .8, h: .29, align: 'center', valign: 'middle' }, dark: false, brand: 'top-right-on-photo', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'offset-block', name: 'Offset block',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        dotGrid(ctx, W * .62, H * .06, W * .33, H * .22, W * .028, W * .004, rgba(s.onLight, .35));
+        dotGrid(ctx, W * .04, H * .74, W * .22, H * .2, W * .028, W * .004, rgba(s.onLight, .35));
+        ctx.fillStyle = s.onLight; ctx.fillRect(W * .13, H * .14, W * .42, H * .56);
+        drawCover(ctx, img, W * .09, H * .1, W * .42, H * .56, .5, .3);
+        return { text: { x: .6, y: .32, w: .34, h: .56, align: 'left', valign: 'top' }, dark: false, brand: 'none', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'blob', name: 'Organic shape',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const m = Math.min(W, H), cx = W * .64, cy = H * .36;
+        blobPath(ctx, cx + m * .035, cy + m * .03, m * .29, 1); ctx.fillStyle = rgba(s.onLight, .22); ctx.fill();
+        blobPath(ctx, cx, cy, m * .26, 2);
+        ctx.save(); ctx.clip(); drawCover(ctx, img, cx - m * .3, cy - m * .3, m * .6, m * .6, .5, .3); ctx.restore();
+        return { text: { x: .07, y: .64, w: .62, h: .29, align: 'left', valign: 'bottom' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'glow', name: 'Glowing orbs',
+      draw(ctx, W, H, img, s) {
+        const acc = hexRgb(s.onLight);
+        const g = ctx.createLinearGradient(0, 0, W, H);
+        g.addColorStop(0, toHex(mix(acc, [0, 0, 0], .72))); g.addColorStop(1, toHex(mix(acc, [0, 0, 10], .9)));
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        for (const [x, y, r, a] of [[.15, .2, .35, .35], [.88, .75, .45, .25], [.8, .12, .2, .3], [.1, .9, .25, .2]]) {
+          const rg = ctx.createRadialGradient(W * x, H * y, 0, W * x, H * y, W * r);
+          rg.addColorStop(0, rgba(toHex(mix(acc, [255, 220, 150], .5)), a)); rg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+        }
+        const m = Math.min(W, H), cx = W / 2, cy = H * .3, r = m * .16;
+        ctx.save(); ctx.shadowColor = 'rgba(255,210,140,.7)'; ctx.shadowBlur = m * .08;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
+        photoCircle(ctx, img, cx, cy, r, 'rgba(255,230,190,.9)', m * .006);
+        return { text: { x: .1, y: .54, w: .8, h: .36, align: 'center', valign: 'middle' }, dark: true, brand: 'top-center', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'stripes', name: 'Stripes',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = s.panel; ctx.fillRect(0, 0, W, H);
+        ctx.save(); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W * .45, 0); ctx.lineTo(0, H * .45); ctx.closePath(); ctx.clip();
+        ctx.strokeStyle = rgba(s.onLight, .25); ctx.lineWidth = W * .012;
+        for (let i = -H; i < W; i += W * .04) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + H, H); ctx.stroke(); }
+        ctx.restore();
+        ctx.strokeStyle = s.onLight; ctx.lineWidth = W * .008;
+        ctx.strokeRect(W * .5, H * .1, W * .44, H * .48);
+        drawCover(ctx, img, W * .46, H * .06, W * .44, H * .48, .5, .3);
+        return { text: { x: .07, y: .64, w: .86, h: .28, align: 'left', valign: 'top' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'diya', name: 'Diya glow',
+      draw(ctx, W, H, img, s) {
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, '#1a1410'); g.addColorStop(1, '#3a2414');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        const m = Math.min(W, H);
+        drawDiya(ctx, W / 2, H * .86, m * .2);
+        let top = .14;
+        if (!img._plain) {
+          const r = m * .11;
+          photoCircle(ctx, img, W / 2, H * .08 + r + m * .03, r, 'rgba(255,214,150,.85)', m * .005);
+          top = (H * .08 + r * 2 + m * .03) / H + .06;
+        }
+        return { text: { x: .1, y: top, w: .8, h: .6 - top, align: 'center', valign: 'middle' }, dark: true, brand: 'none', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'dotted-arch', name: 'Dotted arch',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const x = W * .27, y = H * .07, w = W * .46, h = H * .5, r = w / 2;
+        const arch = (o) => { ctx.beginPath(); ctx.moveTo(x - o, y + h + o); ctx.lineTo(x - o, y + r); ctx.arc(x + r, y + r, r + o, Math.PI, 0); ctx.lineTo(x + w + o, y + h + o); };
+        ctx.setLineDash([W * .004, W * .012]); ctx.lineCap = 'round';
+        ctx.strokeStyle = rgba(s.onLight, .6); ctx.lineWidth = W * .005; arch(W * .025); ctx.stroke();
+        ctx.setLineDash([]); ctx.lineCap = 'butt';
+        arch(0); ctx.closePath(); ctx.save(); ctx.clip(); drawCover(ctx, img, x, y, w, h, .5, .3); ctx.restore();
+        return { text: { x: .1, y: .62, w: .8, h: .3, align: 'center', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+
+    // ----- More photo layouts -----
+    {
+      id: 'triptych', name: 'Triptych',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const x0 = W * .06, y = H * .07, w = W * .88, h = H * .5, gap = W * .02, pw = (w - gap * 2) / 3;
+        ctx.save(); ctx.beginPath();
+        for (let i = 0; i < 3; i++) ctx.rect(x0 + i * (pw + gap), y, pw, h);
+        ctx.clip(); drawCover(ctx, img, x0, y, w, h, .5, .3); ctx.restore();
+        return { text: { x: .1, y: .63, w: .8, h: .29, align: 'center', valign: 'middle' }, dark: false, brand: 'top-right', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'circle-side', name: 'Half circle',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const m = Math.min(W, H), r = m * .44, cx = W * .88, cy = H * .5;
+        ctx.strokeStyle = rgba(s.onLight, .45); ctx.lineWidth = W * .004;
+        ctx.beginPath(); ctx.arc(cx, cy, r + W * .025, 0, Math.PI * 2); ctx.stroke();
+        ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+        drawCover(ctx, img, cx - r, cy - r, r * 2, r * 2, .5, .3); ctx.restore();
+        return { text: { x: .06, y: .2, w: .36, h: .6, align: 'left', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-left' };
+      },
+    },
+    {
+      id: 'window-grid', name: 'Window panes',
+      draw(ctx, W, H, img, s) {
+        drawCover(ctx, img, 0, 0, W, H, .5, .3);
+        ctx.fillStyle = s.panel; const b = W * .03, l = W * .014;
+        ctx.fillRect(0, 0, W, b); ctx.fillRect(0, H - b, W, b); ctx.fillRect(0, 0, b, H); ctx.fillRect(W - b, 0, b, H);
+        ctx.fillRect(W / 2 - l / 2, 0, l, H * .58); ctx.fillRect(0, H * .3 - l / 2, W, l);
+        ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.2)'; ctx.shadowBlur = W * .03;
+        ctx.fillStyle = rgba(s.panel, .96); roundRect(ctx, W * .08, H * .58, W * .84, H * .33, W * .02); ctx.fill(); ctx.restore();
+        return { text: { x: .13, y: .62, w: .74, h: .25, align: 'center', valign: 'middle' }, dark: false, brand: 'none', logo: 'none' };
+      },
+    },
+    {
+      id: 'tilted-stack', name: 'Photo stack',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const cx = W / 2, cy = H * .32, w = W * .56, h = H * .44;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(.07);
+        ctx.fillStyle = rgba(s.onLight, .28); ctx.fillRect(-w / 2, -h / 2, w, h); ctx.restore();
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(-.03);
+        ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = W * .03; ctx.shadowOffsetY = W * .01;
+        ctx.fillStyle = '#fff'; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.shadowColor = 'transparent';
+        drawCover(ctx, img, -w / 2 + W * .018, -h / 2 + W * .018, w - W * .036, h - W * .036, .5, .3); ctx.restore();
+        return { text: { x: .1, y: .62, w: .8, h: .3, align: 'center', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+    {
+      id: 'spotlight', name: 'Spotlight',
+      draw(ctx, W, H, img, s) {
+        ctx.fillStyle = toHex(mix(hexRgb(s.onLight), [0, 0, 0], .85)); ctx.fillRect(0, 0, W, H);
+        const t = document.createElement('canvas'); t.width = W; t.height = H;
+        const tc = t.getContext('2d'); drawCover(tc, img, 0, 0, W, H, .5, .25);
+        const m = Math.min(W, H), g = tc.createRadialGradient(W / 2, H * .34, m * .12, W / 2, H * .34, m * .46);
+        g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+        tc.globalCompositeOperation = 'destination-in'; tc.fillStyle = g; tc.fillRect(0, 0, W, H);
+        ctx.drawImage(t, 0, 0);
+        return { text: { x: .1, y: .64, w: .8, h: .28, align: 'center', valign: 'middle' }, dark: true, brand: 'top-center', logo: 'bottom-center' };
+      },
+    },
+    {
+      id: 'film-strip', name: 'Film strip',
+      draw(ctx, W, H, img, s) {
+        softBg(ctx, W, H, s.panel);
+        const y = H * .08, h = H * .5, hole = W * .022;
+        ctx.fillStyle = '#1d1b19'; ctx.fillRect(0, y, W, h);
+        drawCover(ctx, img, W * .03, y + hole * 2.2, W * .94, h - hole * 4.4, .5, .3);
+        ctx.fillStyle = rgba(s.panel, .9);
+        for (let x = W * .02; x < W; x += hole * 2.2) for (const yy of [y + hole * .55, y + h - hole * 1.55]) { roundRect(ctx, x, yy, hole, hole, hole * .25); ctx.fill(); }
+        return { text: { x: .1, y: .63, w: .8, h: .29, align: 'center', valign: 'middle' }, dark: false, brand: 'top-left', logo: 'bottom-right' };
+      },
+    },
+  ];
+
+  // ----- Graphic helpers -----
+  function softBg(ctx, W, H, panel) {
+    const g = ctx.createRadialGradient(W * .5, H * .35, 0, W * .5, H * .5, Math.hypot(W, H) * .6);
+    g.addColorStop(0, toHex(mix(hexRgb(panel), [255, 255, 255], .5))); g.addColorStop(1, panel);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  function photoCircle(ctx, img, cx, cy, r, ringColor, ringW) {
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+    drawCover(ctx, img, cx - r, cy - r, r * 2, r * 2, .5, .3); ctx.restore();
+    if (ringW) { ctx.strokeStyle = ringColor; ctx.lineWidth = ringW; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  function petalRing(ctx, cx, cy, r, n, len, wid, color, rot = 0) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < n; i++) {
+      const a = rot + i * Math.PI * 2 / n;
+      ctx.save(); ctx.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.rotate(a);
+      ctx.beginPath(); ctx.ellipse(len / 2, 0, len / 2, wid / 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+  }
+  function dotRing(ctx, cx, cy, r, n, dot, color) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < n; i++) { const a = i * Math.PI * 2 / n; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, dot, 0, Math.PI * 2); ctx.fill(); }
+  }
+  function dotGrid(ctx, x, y, w, h, gap, dot, color) {
+    ctx.fillStyle = color;
+    for (let yy = y; yy <= y + h; yy += gap) for (let xx = x; xx <= x + w; xx += gap) { ctx.beginPath(); ctx.arc(xx, yy, dot, 0, Math.PI * 2); ctx.fill(); }
+  }
+  function polyPath(ctx, cx, cy, r, n, rot = 0) {
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) { const a = rot + i * Math.PI * 2 / n; ctx[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+    ctx.closePath();
+  }
+  function diamond(ctx, x, y, r, color) {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fill();
+  }
+  function blobPath(ctx, cx, cy, r, seed) {
+    const k = seed === 1 ? [1, .9, 1.08, .94, 1.04, .88, 1.1, .95] : [.96, 1.06, .9, 1.05, .93, 1.08, .92, 1.02];
+    const pts = k.map((f, i) => { const a = i * Math.PI / 4; return [cx + Math.cos(a) * r * f, cy + Math.sin(a) * r * f]; });
+    ctx.beginPath();
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const start = mid(pts[7], pts[0]); ctx.moveTo(start[0], start[1]);
+    for (let i = 0; i < 8; i++) { const p = pts[i], m = mid(p, pts[(i + 1) % 8]); ctx.quadraticCurveTo(p[0], p[1], m[0], m[1]); }
+    ctx.closePath();
+  }
+  function drawLotus(ctx, cx, base, size, color, alpha) {
+    for (let k = -3; k <= 3; k++) {
+      const a = k * .34, len = size * (1 - Math.abs(k) * .12), wid = size * .22;
+      ctx.save(); ctx.translate(cx, base); ctx.rotate(a);
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(wid, -len * .35, wid * .6, -len * .8, 0, -len);
+      ctx.bezierCurveTo(-wid * .6, -len * .8, -wid, -len * .35, 0, 0);
+      ctx.fillStyle = rgba(color, alpha * (1 - Math.abs(k) * .12)); ctx.fill(); ctx.restore();
+    }
+  }
+  function drawDiya(ctx, cx, cy, size) {
+    const glow = ctx.createRadialGradient(cx, cy - size * .55, 0, cx, cy - size * .55, size * 2.2);
+    glow.addColorStop(0, 'rgba(255,190,90,.55)'); glow.addColorStop(.35, 'rgba(255,150,50,.18)'); glow.addColorStop(1, 'rgba(255,150,50,0)');
+    ctx.fillStyle = glow; ctx.fillRect(cx - size * 2.5, cy - size * 2.8, size * 5, size * 5);
+    const fl = ctx.createLinearGradient(0, cy - size * 1.05, 0, cy - size * .25);
+    fl.addColorStop(0, '#fff3c4'); fl.addColorStop(1, '#f59e0b');
+    ctx.fillStyle = fl; ctx.beginPath();
+    ctx.moveTo(cx, cy - size * 1.05);
+    ctx.bezierCurveTo(cx + size * .22, cy - size * .7, cx + size * .2, cy - size * .3, cx, cy - size * .25);
+    ctx.bezierCurveTo(cx - size * .2, cy - size * .3, cx - size * .22, cy - size * .7, cx, cy - size * 1.05); ctx.fill();
+    const bowl = ctx.createLinearGradient(0, cy - size * .2, 0, cy + size * .35);
+    bowl.addColorStop(0, '#e0a060'); bowl.addColorStop(1, '#8a4a1c');
+    ctx.fillStyle = bowl; ctx.beginPath();
+    ctx.moveTo(cx - size * .75, cy - size * .2); ctx.quadraticCurveTo(cx, cy + size * .75, cx + size * .75, cy - size * .2);
+    ctx.quadraticCurveTo(cx + size * .95, cy - size * .3, cx + size * 1.05, cy - size * .4);
+    ctx.quadraticCurveTo(cx, cy - size * .05, cx - size * .75, cy - size * .2); ctx.fill();
+  }
+
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Drawing helpers
+  // ---------------------------------------------------------------------------
+  function drawCover(ctx, img, x, y, w, h, ax = 0.5, ay = 0.5) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const scale = Math.max(w / iw, h / ih);
+    const sw = w / scale, sh = h / scale;
+    const sx = (iw - sw) * ax, sy = (ih - sh) * ay;
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  }
+
+  function rgba(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+
+  function hGradient(ctx, W, H, color, side) {
+    const g = side === 'left' ? ctx.createLinearGradient(0, 0, W, 0) : ctx.createLinearGradient(W, 0, 0, 0);
+    g.addColorStop(0, rgba(color, .96));
+    g.addColorStop(.38, rgba(color, .85));
+    g.addColorStop(.62, rgba(color, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function vGradient(ctx, W, H, color, side, strength = .96) {
+    const g = side === 'top' ? ctx.createLinearGradient(0, 0, 0, H) : ctx.createLinearGradient(0, H, 0, 0);
+    g.addColorStop(0, rgba(color, strength));
+    g.addColorStop(.32, rgba(color, strength * .85));
+    g.addColorStop(.58, rgba(color, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Wrap + shrink text until it fits the box.
+  function fitText(ctx, text, style, box, maxSize, minSize, lh) {
+    const paras = text.replace(/\*/g, '').split('\n');
+    let result = null;
+    for (let size = maxSize; size >= minSize; size -= 2) {
+      ctx.font = `${style.weight} ${size}px "${style.family}"`;
+      const lines = [];
+      let fits = true;
+      for (const p of paras) {
+        const words = p.trim().split(/\s+/).filter(Boolean);
+        if (!words.length) { lines.push(''); continue; }
+        let line = '';
+        for (const w of words) {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width <= box.w) line = test;
+          else {
+            if (line) lines.push(line);
+            line = w;
+            if (ctx.measureText(w).width > box.w) fits = false;
+          }
+        }
+        lines.push(line);
+      }
+      result = { size, lines };
+      if (fits && lines.length * size * lh <= box.h) return result;
+    }
+    return result;
+  }
+
+  function drawWhisper(ctx, W, H, text, style, spec, dark, colorOverride) {
+    const box = { x: spec.x * W, y: spec.y * H, w: spec.w * W, h: spec.h * H };
+    const lh = 1.18;
+    const { size, lines } = fitText(ctx, text, style, box, spec.maxSize || Math.round(W * .068), Math.max(12, Math.round(W * .015)), lh);
+    const blockH = lines.length * size * lh;
+    let y = box.y;
+    if (spec.valign === 'middle') y = box.y + (box.h - blockH) / 2;
+    if (spec.valign === 'bottom') y = box.y + box.h - blockH;
+
+    ctx.font = `${style.weight} ${size}px "${style.family}"`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = spec.align;
+    ctx.fillStyle = colorOverride || (dark ? style.onDark : style.onLight);
+    if (dark) { ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = W * .012; }
+    const x = spec.align === 'left' ? box.x : spec.align === 'right' ? box.x + box.w : box.x + box.w / 2;
+    lines.forEach((line, i) => ctx.fillText(line, x, y + i * size * lh));
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'left';
+  }
+
+  // Letter-spaced header ("S A D G U R U  W H I S P E R S")
+  function drawBrand(ctx, W, H, text, pos, color) {
+    if (!text.trim()) return;
+    const size = Math.round(W * .0165);
+    const spacing = size * .55;
+    ctx.font = `500 ${size}px Inter`;
+    ctx.textBaseline = 'top';
+    const chars = [...text.toUpperCase()];
+    const width = chars.reduce((s, c) => s + ctx.measureText(c).width + spacing, -spacing);
+    const m = W * .035;
+    let x = m;
+    if (pos.includes('right')) x = W - m - width;
+    if (pos.includes('center')) x = (W - width) / 2;
+    const y = pos.startsWith('bottom') ? H - m - size : m;
+    ctx.fillStyle = color;
+    for (const c of chars) { ctx.fillText(c, x, y); x += ctx.measureText(c).width + spacing; }
+  }
+
+  function drawLogo(ctx, W, H, logo, pos) {
+    if (!logo) return;
+    const h = W * .055;
+    const w = h * (logo.naturalWidth / logo.naturalHeight);
+    const m = W * .035;
+    let x = m;
+    if (pos.includes('right')) x = W - m - w;
+    if (pos.includes('center')) x = (W - w) / 2;
+    const y = pos.startsWith('top') ? m : H - m - h;
+    ctx.drawImage(logo, x, y, w, h);
+  }
+
+  const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+
+  // Output size follows the template's own proportions (width 1080–2160px).
+  function templateSize(tpl) {
+    const tw = tpl.img.naturalWidth, th = tpl.img.naturalHeight;
+    const W = Math.min(2160, Math.max(1080, tw));
+    return { W, H: Math.round(W * th / tw) };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Template auto-analysis: find empty space for whisper/photo, pick colour+font.
+  // ---------------------------------------------------------------------------
+  const hex2 = (n) => Math.round(Math.max(0, Math.min(255, n))).toString(16).padStart(2, '0');
+  const toHex = ([r, g, b]) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  function relLum([r, g, b]) {
+    const f = (c) => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
+    return .2126 * f(r) + .7152 * f(g) + .0722 * f(b);
+  }
+  const contrast = (a, b) => { const [x, y] = [relLum(a), relLum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  function toHsl([r, g, b]) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    if (mx === mn) return [0, 0, l];
+    const d = mx - mn, s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, s, l];
+  }
+
+  // Largest rectangle of `true` cells (histogram method). Returns cells {x,y,w,h}.
+  function maxRect(grid, GW, GH) {
+    const hts = new Array(GW).fill(0);
+    let best = { x: 0, y: 0, w: 0, h: 0, a: 0 };
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) hts[x] = grid[y * GW + x] ? hts[x] + 1 : 0;
+      const stack = [];
+      for (let x = 0; x <= GW; x++) {
+        const h = x < GW ? hts[x] : 0;
+        let start = x;
+        while (stack.length && stack[stack.length - 1][1] >= h) {
+          const [sx, sh] = stack.pop();
+          const a = sh * (x - sx);
+          if (a > best.a && x - sx >= 3 && sh >= 2) best = { x: sx, y: y - sh + 1, w: x - sx, h: sh, a };
+          start = sx;
+        }
+        stack.push([start, h]);
+      }
+    }
+    return best.a ? best : null;
+  }
+
+  // Downscaled analysis grid of an image/canvas.
+  function makeGrid(src, GW = 96) {
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+    const GH = Math.max(8, Math.round(GW * sh / sw));
+    const c = document.createElement('canvas');
+    c.width = GW; c.height = GH;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(src, 0, 0, GW, GH);
+    const d = cx.getImageData(0, 0, GW, GH).data;
+    const N = GW * GH;
+    const lum = new Float32Array(N), alpha = new Float32Array(N);
+    for (let i = 0; i < N; i++) { lum[i] = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2]; alpha[i] = d[i * 4 + 3] / 255; }
+    const at = (x, y) => Math.min(GH - 1, Math.max(0, y)) * GW + Math.min(GW - 1, Math.max(0, x));
+    const edge = new Float32Array(N);
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      edge[y * GW + x] = Math.max(Math.abs(lum[at(x + 1, y)] - lum[at(x - 1, y)]), Math.abs(lum[at(x, y + 1)] - lum[at(x, y - 1)]));
+    }
+    return { d, GW, GH, N, alpha, edge, at };
+  }
+
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const clipBox = (b) => { const x = clamp01(b.x), y = clamp01(b.y); return { x, y, w: clamp01(b.x + b.w) - x, h: clamp01(b.y + b.h) - y }; };
+  const padBox = (r, p) => ({ x: r.x + r.w * p, y: r.y + r.h * p, w: r.w * (1 - 2 * p), h: r.h * (1 - 2 * p) });
+  function unionBox(boxes) {
+    if (!boxes || !boxes.length) return null;
+    const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
+    const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const alignFor = (t) => { const c = t.x + t.w / 2; return t.w > .55 ? 'center' : c < .42 ? 'left' : c > .58 ? 'right' : 'center'; };
+  const colorDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+  // Different ways to share one free area between whisper and photo.
+  function splitsOf(f) {
+    const v = (textFirst) => textFirst
+      ? { text: padBox({ x: f.x, y: f.y, w: f.w, h: f.h * .38 }, .04), photo: padBox({ x: f.x, y: f.y + f.h * .41, w: f.w, h: f.h * .59 }, .02) }
+      : { photo: padBox({ x: f.x, y: f.y, w: f.w, h: f.h * .59 }, .02), text: padBox({ x: f.x, y: f.y + f.h * .62, w: f.w, h: f.h * .38 }, .04) };
+    const h = (textFirst) => textFirst
+      ? { text: padBox({ x: f.x, y: f.y, w: f.w * .46, h: f.h }, .04), photo: padBox({ x: f.x + f.w * .5, y: f.y, w: f.w * .5, h: f.h }, .02) }
+      : { photo: padBox({ x: f.x, y: f.y, w: f.w * .5, h: f.h }, .02), text: padBox({ x: f.x + f.w * .54, y: f.y, w: f.w * .46, h: f.h }, .04) };
+    return f.w / f.h < 1.2 ? [v(true), v(false), h(true), h(false)] : [h(true), h(false), v(true), v(false)];
+  }
+
+  // Analyse a (text-cleaned) template. Returns the best arrangement for whisper + photo,
+  // alternative arrangements ("ideas"), and a palette of readable colours + fonts.
+  // `oldText` = where the template's original quote was; the whisper goes there.
+  function analyzeTemplate(src, { withPhoto = true, oldText = null, ink = null, textAlign = null } = {}) {
+    const { d, GW, GH, N, alpha, edge, at } = makeGrid(src);
+    const thr = Math.max(6, [...edge].sort((a, b) => a - b)[Math.floor(N * .35)]);
+    const busy = new Uint8Array(N);
+    for (let i = 0; i < N; i++) busy[i] = edge[i] > thr || alpha[i] < .5 ? 1 : 0;
+    const calm = new Uint8Array(N);
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      let ok = x > 1 && y > 1 && x < GW - 2 && y < GH - 2;
+      for (let dy = -1; ok && dy <= 1; dy++) for (let dx = -1; ok && dx <= 1; dx++) if (busy[at(x + dx, y + dy)]) ok = false;
+      calm[y * GW + x] = ok ? 1 : 0;
+    }
+    const frac = (r) => ({ x: r.x / GW, y: r.y / GH, w: r.w / GW, h: r.h / GH });
+    const maskOut = (grid, b, m = 1) => {
+      for (let y = Math.floor(b.y * GH) - m; y <= Math.ceil((b.y + b.h) * GH) + m; y++)
+        for (let x = Math.floor(b.x * GW) - m; x <= Math.ceil((b.x + b.w) * GW) + m; x++)
+          if (y >= 0 && x >= 0 && y < GH && x < GW) grid[y * GW + x] = 0;
+    };
+    const inText = oldText && oldText.w * oldText.h > .015
+      ? clipBox({ x: oldText.x - .01, y: oldText.y - .01, w: oldText.w + .02, h: oldText.h + .02 }) : null;
+    if (inText) { // keep a safe margin from the canvas edges
+      const x0 = Math.max(inText.x, .055), y0 = Math.max(inText.y, .045);
+      const x1 = Math.min(inText.x + inText.w, .945), y1 = Math.min(inText.y + inText.h, .955);
+      Object.assign(inText, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+
+    // Transparent window (PNG) → photo goes behind the template.
+    let windowBox = null;
+    let tx0 = GW, ty0 = GH, tx1 = -1, ty1 = -1, tCount = 0;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (alpha[y * GW + x] < .5) {
+      tCount++; tx0 = Math.min(tx0, x); ty0 = Math.min(ty0, y); tx1 = Math.max(tx1, x); ty1 = Math.max(ty1, y);
+    }
+    if (tCount > N * .04) windowBox = frac({ x: tx0, y: ty0, w: tx1 - tx0 + 1, h: ty1 - ty0 + 1 });
+
+    // Existing photo in the template = large dense cluster of detail.
+    let photoRegion = null;
+    {
+      // Background colour estimate: the (cleaned) old-text area, else the calm cells.
+      let bs = [0, 0, 0], bn = 0;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        const inside = inText ? (x / GW >= inText.x && x / GW <= inText.x + inText.w && y / GH >= inText.y && y / GH <= inText.y + inText.h) : calm[i];
+        if (!inside) continue;
+        bs = bs.map((v, k) => v + d[i * 4 + k]); bn++;
+      }
+      const bgEst = bn ? bs.map((v) => v / bn) : [255, 255, 255];
+      // A photo = lots of detail OR clearly different colour from the background.
+      const R = 3, dense = new Uint8Array(N);
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        if (alpha[i] < .5) continue;
+        if (inText && x / GW >= inText.x && x / GW <= inText.x + inText.w && y / GH >= inText.y && y / GH <= inText.y + inText.h) continue;
+        let n = 0;
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) n += busy[at(x + dx, y + dy)];
+        const differs = colorDist([d[i * 4], d[i * 4 + 1], d[i * 4 + 2]], bgEst) > 45;
+        dense[i] = n / ((2 * R + 1) ** 2) > .3 || differs ? 1 : 0;
+      }
+      const seen = new Uint8Array(N);
+      let best = null;
+      for (let i = 0; i < N; i++) {
+        if (!dense[i] || seen[i]) continue;
+        const q = [i]; seen[i] = 1;
+        let n = 0, x0 = GW, y0 = GH, x1 = 0, y1 = 0;
+        while (q.length) {
+          const j = q.pop(), x = j % GW, y = (j / GW) | 0;
+          n++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+          for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+            if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+            const k = ny * GW + nx;
+            if (dense[k] && !seen[k]) { seen[k] = 1; q.push(k); }
+          }
+        }
+        if (!best || n > best.n) best = { n, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      }
+      if (best) {
+        const area = best.w * best.h / N;
+        if (area >= .15 && area <= .92 && best.n / (best.w * best.h) >= .4) photoRegion = frac(best);
+      }
+      if (photoRegion && inText && overlapArea(photoRegion, inText) > .5 * inText.w * inText.h) photoRegion = null;
+      if (photoRegion) { // a photo close to the canvas edge usually runs off it – snap to the edge
+        const r = photoRegion;
+        if (r.x < .1) { r.w += r.x; r.x = 0; }
+        if (r.y < .1) { r.h += r.y; r.y = 0; }
+        if (r.x + r.w > .9) r.w = 1 - r.x;
+        if (r.y + r.h > .9) r.h = 1 - r.y;
+      }
+      // An old post (text over a photo) whose photo has soft edges: assume the photo
+      // fills the side opposite the old text.
+      const busyShare = busy.reduce((a, b) => a + b, 0) / N;
+      if (!photoRegion && inText && (busyShare > .15 || withPhoto)) {
+        const cx = inText.x + inText.w / 2, cy = inText.y + inText.h / 2;
+        if (inText.w < .6) photoRegion = cx < .5
+          ? { x: inText.x + inText.w + .02, y: 0, w: 1 - (inText.x + inText.w + .02), h: 1 }
+          : { x: 0, y: 0, w: inText.x - .02, h: 1 };
+        else photoRegion = cy < .5
+          ? { x: 0, y: inText.y + inText.h + .02, w: 1, h: 1 - (inText.y + inText.h + .02) }
+          : { x: 0, y: 0, w: 1, h: inText.y - .02 };
+        if (photoRegion.w < .25 || photoRegion.h < .25) photoRegion = null;
+      }
+    }
+
+    const R1c = maxRect(calm, GW, GH) || { x: Math.round(GW * .1), y: Math.round(GH * .1), w: Math.round(GW * .8), h: Math.round(GH * .3), a: 1 };
+    const R1 = frac(R1c);
+    const masked = Uint8Array.from(calm);
+    maskOut(masked, R1);
+    const R2c = maxRect(masked, GW, GH);
+    const R2 = R2c && R2c.a >= R1c.a * .3 && R2c.w >= GW * .25 ? frac(R2c) : null;
+
+    const arrs = [];
+    const add = (a) => {
+      // Skip cramped ideas: the whisper and the photo both need real space.
+      if (!a || !a.text || a.text.w < .25 || a.text.h < .12 || a.text.w * a.text.h < .05) return;
+      if (a.photo && (a.photo.w < .22 || a.photo.h < .22)) return;
+      // Copy boxes so arrangements never share (and accidentally change) each other's boxes.
+      arrs.push({ photoBehind: false, feather: false, ...a, text: { ...a.text }, photo: a.photo ? { ...a.photo } : null, clear: a.feather && a.photo ? clipBox({ x: a.photo.x - .07, y: a.photo.y - .07, w: a.photo.w + .14, h: a.photo.h + .14 }) : null });
+    };
+    if (windowBox) {
+      add({ text: inText || padBox(R1, .04), photo: windowBox, photoBehind: true });
+      add({ text: padBox(R1, .04), photo: windowBox, photoBehind: true });
+      if (R2) add({ text: padBox(R2, .04), photo: windowBox, photoBehind: true });
+    } else if (inText) {
+      if (withPhoto) {
+        if (photoRegion) add({ text: inText, photo: photoRegion, feather: true }); // replace the template's photo
+        const free = Uint8Array.from(calm);
+        maskOut(free, inText, 2);
+        const F = maxRect(free, GW, GH);
+        if (F && F.a >= N * .08) add({ text: inText, photo: padBox(frac(F), .02) });
+      }
+      add({ text: inText }); // keep the template's own picture, only replace the words
+      if (withPhoto) splitsOf(R1).forEach(add);
+    } else {
+      if (withPhoto) {
+        if (R2) add({ photo: padBox(R1, .02), text: padBox(R2, .04) });
+        splitsOf(R1).forEach(add);
+        if (R2) add({ photo: padBox(R2, .02), text: padBox(R1, .04) });
+        if (photoRegion) add({ text: padBox(R1, .04), photo: photoRegion, feather: true });
+      }
+      add({ text: padBox(R1, .04) });
+    }
+    // Whisper and photo must not overlap: let them meet in the middle.
+    for (const a of arrs) {
+      const t = a.text, p = a.photo;
+      if (!p || a.photoBehind || overlapArea(t, p) <= 0) continue;
+      const tcx = t.x + t.w / 2, pcx = p.x + p.w / 2, tcy = t.y + t.h / 2, pcy = p.y + p.h / 2;
+      if (Math.abs(tcx - pcx) >= Math.abs(tcy - pcy)) {
+        const [L, Rt] = tcx < pcx ? [t, p] : [p, t];
+        const mid = (L.x + L.w + Rt.x) / 2;
+        const lEnd = mid - .01, rStart = mid + .01, rEnd = Rt.x + Rt.w;
+        L.w = Math.max(.05, lEnd - L.x); Rt.x = rStart; Rt.w = Math.max(.05, rEnd - rStart);
+      } else {
+        const [T, B] = tcy < pcy ? [t, p] : [p, t];
+        const mid = (T.y + T.h + B.y) / 2;
+        const bEnd = B.y + B.h;
+        T.h = Math.max(.05, mid - .01 - T.y); B.y = mid + .01; B.h = Math.max(.05, bEnd - B.y);
+      }
+    }
+    const keys = new Set();
+    const uniq = arrs.filter((a) => {
+      const k = JSON.stringify([a.text, a.photo].map((b) => b && [b.x, b.y, b.w, b.h].map((v) => v.toFixed(2))));
+      if (keys.has(k)) return false;
+      keys.add(k);
+      return true;
+    });
+    uniq.forEach((a) => { a.align = alignFor(a.text); a.valign = 'middle'; });
+
+    if (!uniq.length) uniq.push({ text: { x: .08, y: .22, w: .84, h: .3 }, photo: null, photoBehind: false, feather: false, clear: null, align: 'left', valign: 'middle' });
+    // Background colour under the whisper → readable colours + fonts.
+    const t = uniq[0].text;
+    let sum = [0, 0, 0], n = 0;
+    for (let y = Math.floor(t.y * GH); y < Math.ceil((t.y + t.h) * GH); y++) for (let x = Math.floor(t.x * GW); x < Math.ceil((t.x + t.w) * GW); x++) {
+      const i = at(x, y) * 4, a = d[i + 3] / 255;
+      sum = sum.map((v, k) => v + d[i + k] * a + 255 * (1 - a)); n++;
+    }
+    const bg = n ? sum.map((v) => v / n) : [255, 255, 255];
+    const main = uniq[0];
+    if (inText && main.text === uniq[0].text) { // follow the template's own text alignment
+      if (textAlign) main.align = textAlign;
+      main.valign = 'top';
+    }
+    const palette = makePalette(d, N, bg, ink);
+    const calmShare = calm.reduce((a, b) => a + b, 0) / N;
+    const photoBg = !windowBox && calmShare < .3;
+    if (photoBg && palette.colors[0] && relLum(hexRgb(palette.colors[0])) > .5) { // light text on a photo → clean light sans first
+      palette.fonts = ['clean', ...palette.fonts.filter((f) => f !== 'clean')];
+    }
+    return { ...main, alts: uniq.slice(1), palette, photoBg };
+  }
+
+  // Strong colours in the image, most common first (ignoring ones close to `bg`).
+  function findAccents(d, N, bg, k = 3) {
+    const buckets = new Map();
+    for (let i = 0; i < N; i++) {
+      if (d[i * 4 + 3] < 128) continue;
+      const rgb = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]];
+      const [h, s, l] = toHsl(rgb);
+      if (s < .3 || l < .18 || l > .78 || contrast(rgb, bg) < 1.4) continue;
+      const key = Math.floor(h / 15);
+      const b = buckets.get(key) || { n: 0, sum: [0, 0, 0] };
+      b.n++; b.sum = b.sum.map((v, j) => v + rgb[j]);
+      buckets.set(key, b);
+    }
+    return [...buckets.values()].filter((b) => b.n >= N * .005).sort((a, b) => b.n - a.n).slice(0, k).map((b) => b.sum.map((v) => v / b.n));
+  }
+
+  // Shift a colour darker/lighter until it is readable on `bg`.
+  function readable(c, bg) {
+    const dark = relLum(bg) < .3;
+    for (let t = 0; t <= .8; t += .1) {
+      const cand = mix(c, dark ? [255, 255, 255] : [0, 0, 0], t);
+      if (contrast(cand, bg) >= 4.5) return cand;
+    }
+    return dark ? [250, 247, 240] : [28, 22, 16];
+  }
+
+  // Fonts ordered by how well they suit the mood of the colours.
+  function fontRank(bg, accent) {
+    const [ah, as] = accent ? toHsl(accent) : [0, 0];
+    const [bh, bs] = toHsl(bg);
+    const warm = (accent && ah >= 10 && ah <= 60) || (bs > .15 && bh >= 15 && bh <= 60);
+    let first = 'ink';
+    if (relLum(bg) < .3) first = 'elegant';
+    else if (accent && as > .6 && (ah < 30 || ah > 330)) first = 'saffron';
+    else if (warm) first = 'classic';
+    return [first, ...STYLES.map((s) => s.id).filter((id) => id !== first)];
+  }
+
+  function makePalette(d, N, bg, ink) {
+    const accents = findAccents(d, N, bg);
+    const colors = [];
+    const push = (c) => { if (!colors.some((x) => colorDist(x, c) < 40)) colors.push(c); };
+    if (ink) { const c = hexRgb(ink); push(contrast(c, bg) >= 3 ? c : readable(c, bg)); }
+    accents.forEach((a) => push(readable(a, bg)));
+    push(relLum(bg) < .3 ? mix(bg, [255, 255, 255], .92) : mix(bg, [20, 14, 8], .85));
+    return { colors: colors.slice(0, 4).map(toHex), fonts: fontRank(bg, accents[0]), bg: toHex(bg) };
+  }
+
+  // Colours + fonts for built-in layouts, taken from the photo (cached per image).
+  function photoPalette(im) {
+    if (im.palette) return im.palette;
+    const { d, N } = makeGrid(im.img, 64);
+    let sum = [0, 0, 0];
+    for (let i = 0; i < N; i++) sum = sum.map((v, k) => v + d[i * 4 + k]);
+    const panel = mix(sum.map((v) => v / N), [255, 255, 255], .82);
+    const accents = findAccents(d, N, panel);
+    const colors = [];
+    accents.forEach((a) => {
+      const c = readable(a, panel);
+      if (!colors.some((x) => colorDist(x.rgb, c) < 40)) colors.push({ rgb: c, onLight: toHex(c), onDark: toHex(mix(a, [255, 255, 255], .85)) });
+    });
+    colors.push({ rgb: [0, 0, 0], onLight: toHex(mix(panel, [20, 14, 8], .85)), onDark: '#ffffff' });
+    im.palette = { panel: toHex(panel), colors: colors.slice(0, 4), fonts: fontRank(panel, accents[0]) };
+    return im.palette;
+  }
+
+  const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const fontById = (id) => STYLES.find((s) => s.id === id) || STYLES[0];
+
+  // Built-in layouts drawn in a template's theme: its background, quote colour and fonts.
+  function themeStyle(tpl, v) {
+    const p = tpl.palette;
+    const font = fontById(p.fonts[v.f % p.fonts.length]);
+    const color = p.colors[v.c % p.colors.length];
+    const bg = hexRgb(p.bg);
+    const light = relLum(bg) > .45;
+    return {
+      ...font, name: `${font.family} · ${tpl.name} theme`,
+      onLight: light ? color : toHex(mix(bg, [20, 14, 8], .85)),
+      onDark: light ? p.bg : toHex(mix(hexRgb(color), [255, 255, 255], .85)),
+      panel: light ? p.bg : toHex(mix(bg, [255, 255, 255], .85)),
+    };
+  }
+
+  // Plain background in a template's colours (used when no photos are added).
+  function themedPlain(tpl) {
+    tpl._plainIm = tpl._plainIm || {};
+    const key = tpl.palette.bg;
+    if (!tpl._plainIm[key]) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1080;
+      const ctx = c.getContext('2d');
+      const bg = hexRgb(tpl.palette.bg);
+      const g = ctx.createRadialGradient(540, 420, 80, 540, 540, 900);
+      g.addColorStop(0, toHex(mix(bg, [255, 255, 255], .35))); g.addColorStop(1, toHex(mix(bg, [0, 0, 0], .08)));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 1080, 1080);
+      c._plain = true;
+      tpl._plainIm[key] = { id: `plain-${tpl.id}`, name: 'plain', img: c };
+    }
+    return tpl._plainIm[key];
+  }
+
+  function layoutStyle(im, v) {
+    const p = photoPalette(im);
+    const font = fontById(p.fonts[v.f % p.fonts.length]);
+    const col = p.colors[v.c % p.colors.length];
+    return { ...font, name: font.family, onLight: col.onLight, onDark: col.onDark, panel: p.panel };
+  }
+
+  // Template arrangements: [0] is what's saved/edited, the rest are alternative ideas.
+  const mirrorBox = (b) => b && { ...b, x: 1 - b.x - b.w };
+  // A template gives two layouts: exactly as designed, and its mirror image.
+  function tplArrangements(tpl) {
+    if (tpl.photoBg) {
+      const base = { text: tpl.text, photo: { x: 0, y: 0, w: 1, h: 1 }, align: tpl.align, valign: tpl.valign, mirrored: false };
+      const cy = tpl.text.y + tpl.text.h / 2; // full-background version only when it won't cover the person
+      return cy < .35 || cy > .65 ? [{ ...base, photoMode: 'merge' }, { ...base, photoMode: 'full' }] : [{ ...base, photoMode: 'merge' }];
+    }
+    const main = { text: tpl.text, photo: tpl.photo, photoBehind: tpl.photoBehind, align: tpl.align, valign: tpl.valign, mirrored: false };
+    const flip = {
+      ...main, mirrored: true, text: mirrorBox(main.text), photo: mirrorBox(main.photo),
+      align: main.align === 'left' ? 'right' : main.align === 'right' ? 'left' : main.align,
+    };
+    return [main, flip];
+  }
+
+  function tplView(tpl, v = { a: 0, c: 0, f: 0 }) {
+    const arrs = tplArrangements(tpl);
+    const pal = tpl.palette;
+    const font = fontById(pal.fonts[v.f % pal.fonts.length]);
+    const color = pal.colors[v.c % pal.colors.length];
+    return { arr: arrs[v.a % arrs.length], style: { ...font, name: font.family, onLight: color, onDark: color } };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Removing the template's old text
+  // ---------------------------------------------------------------------------
+  let ocrWorker = null;
+  async function getOcr() {
+    if (ocrWorker) return ocrWorker;
+    if (!window.Tesseract) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+        s.onload = res;
+        s.onerror = () => rej(new Error('Text reader failed to load'));
+        document.head.append(s);
+      });
+    }
+    ocrWorker = await window.Tesseract.createWorker('eng');
+    return ocrWorker;
+  }
+
+  // Find the main quote lines (the biggest text) and return boxes to erase.
+  async function detectTextBoxes(img) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const sc = Math.min(1, 1800 / Math.max(W, H));
+    const c = document.createElement('canvas');
+    c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+    const cx = c.getContext('2d');
+    cx.fillStyle = '#fff';
+    cx.fillRect(0, 0, c.width, c.height);
+    cx.drawImage(img, 0, 0, c.width, c.height);
+    const worker = await getOcr();
+    const { data } = await worker.recognize(c);
+    // Second pass: inverted + stretched contrast, so light text on photos is found too.
+    const c2 = document.createElement('canvas');
+    c2.width = c.width; c2.height = c.height;
+    const c2x = c2.getContext('2d');
+    const raw = cx.getImageData(0, 0, c.width, c.height), q = raw.data;
+    let lo = 255, hi = 0;
+    for (let i = 0; i < q.length; i += 4) { const v = .299 * q[i] + .587 * q[i + 1] + .114 * q[i + 2]; q[i] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let i = 0; i < q.length; i += 4) { const v = 255 - (q[i] - lo) * 255 / Math.max(1, hi - lo); q[i] = q[i + 1] = q[i + 2] = v; }
+    c2x.putImageData(raw, 0, 0);
+    const { data: data2 } = await worker.recognize(c2);
+    const rawLines = [...(data.lines || []), ...(data2.lines || [])];
+    // Rebuild each line's box from its confident words only (ignores "letters" found in photos).
+    let lines = [];
+    for (const l of rawLines) {
+      let words = (l.words || []).filter((w) => w.confidence >= 25 && /[A-Za-z0-9]/.test(w.text));
+      const hs = words.map((w) => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b);
+      const med = hs[Math.floor(hs.length / 2)] || 0;
+      words = words.filter((w) => { const h = w.bbox.y1 - w.bbox.y0; return h >= med * .5 && h <= med * 1.8; })
+        .sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      // Split the line where words are far apart; keep real pieces, drop small far-away junk
+      // (e.g. "letters" the reader finds in a photo next to the text).
+      const groups = [];
+      for (const w of words) {
+        const g = groups[groups.length - 1];
+        if (g && w.bbox.x0 - g[g.length - 1].bbox.x1 < med * 1.6) g.push(w); else groups.push([w]);
+      }
+      const letters = (g) => g.map((w) => w.text).join('').replace(/[^A-Za-z]/g, '').length;
+      const best = [...groups].sort((a, b) => letters(b) - letters(a))[0] || [];
+      words = groups.filter((g) => g === best || (letters(g) >= 4 && g.some((w) => w.confidence >= 60))).flat();
+      if (!words.length || words.map((w) => w.text).join('').replace(/[^A-Za-z]/g, '').length < 2) continue;
+      const b = unionBox(words.map((w) => ({ x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 })));
+      lines.push({ x: b.x / c.width, y: b.y / c.height, w: b.w / c.width, h: b.h / c.height, text: words.map((w) => w.text).join(' ') });
+    }
+    // The two passes find many of the same lines: keep one of each.
+    lines = lines.filter((l, i) => !lines.slice(0, i).some((m) => overlapArea(l, m) > .5 * Math.min(l.w * l.h, m.w * m.h)));
+    // A quote has lowercase letters; ALL-CAPS lines are headers/labels, not the quote.
+    const isQuote = (l) => (l.text.match(/[a-z]/g) || []).length >= 3;
+    if (!lines.some(isQuote)) return { boxes: [], marks: [], ink: null, align: null, lineH: null };
+    const refH = Math.max(...lines.filter(isQuote).map((l) => l.h));
+    const ar = H / W;
+    const padL = (l) => clipBox({ x: l.x - l.h * ar * .6, y: l.y - l.h * .25, w: l.w + l.h * ar * 1.2, h: l.h * 1.5 });
+    const chosen = lines.filter((l) => isQuote(l) && l.h >= refH * .6);
+    // Also take shorter lines that belong to the same paragraph (e.g. "every moment.").
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const l of lines) {
+        if (chosen.includes(l) || l.h < refH * .3 || !isQuote(l)) continue;
+        if (chosen.some((m) => Math.max(l.y, m.y) - Math.min(l.y + l.h, m.y + m.h) < refH * .9
+          && Math.min(l.x + l.w, m.x + m.w) - Math.max(l.x, m.x) > 0)) { chosen.push(l); grew = true; }
+      }
+    }
+    let boxes = chosen.map(padL);
+    // Grow each box sideways while its edge still cuts through letter strokes
+    // (the reader's boxes sometimes stop just before the last letter).
+    const px = cx.getImageData(0, 0, c.width, c.height).data;
+    const lumAt = (x, y) => { const i = (y * c.width + x) * 4; return .299 * px[i] + .587 * px[i + 1] + .114 * px[i + 2]; };
+    const inky = (x, y0, y1) => {
+      const vals = [];
+      for (let y = y0; y <= y1; y++) vals.push(lumAt(x, y));
+      const sorted = [...vals].sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+      return vals.filter((v) => Math.abs(v - med) > 40).length / vals.length > .02;
+    };
+    boxes = boxes.map((b) => {
+      let x0 = Math.round(b.x * c.width), x1 = Math.round((b.x + b.w) * c.width) - 1;
+      const y0 = Math.max(0, Math.round(b.y * c.height)), y1 = Math.min(c.height - 1, Math.round((b.y + b.h) * c.height) - 1);
+      const lineH = (y1 - y0) / 1.5;
+      const maxGrow = Math.round(lineH * 5), maxGap = Math.round(lineH * .45);
+      // Walk outwards; keep going across letter-sized gaps, stop at a bigger gap.
+      const grow = (start, dir) => {
+        let edge = start;
+        for (let x = start + dir, gap = 0; Math.abs(x - start) <= maxGrow && x >= 0 && x < c.width; x += dir) {
+          if (inky(x, y0, y1)) { edge = x; gap = 0; } else if (++gap > maxGap) break;
+        }
+        return edge;
+      };
+      x1 = grow(x1, 1);
+      x0 = grow(x0, -1);
+      const pad = Math.round(lineH * .25);
+      return clipBox({ x: (x0 - pad) / c.width, y: b.y, w: (x1 - x0 + 2 * pad) / c.width, h: b.h });
+    });
+    // Merge lines of the same paragraph into blocks.
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer: for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const gap = Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h);
+        const hOverlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        if (gap < Math.min(a.h, b.h) * .8 && hOverlap > 0) {
+          boxes = boxes.filter((_, k) => k !== i && k !== j).concat([unionBox([a, b])]);
+          merged = true;
+          break outer;
+        }
+      }
+    }
+
+    // --- The template's own text style (used as the reference for new designs) ---
+    // Ink colour: pixels inside the quote lines that clearly differ from their background.
+    let inkSum = [0, 0, 0], inkN = 0;
+    for (const l of chosen) {
+      const x0 = Math.round(l.x * c.width), x1 = Math.round((l.x + l.w) * c.width);
+      const y0 = Math.round(l.y * c.height), y1 = Math.round((l.y + l.h) * c.height);
+      const step = Math.max(1, Math.round((x1 - x0) * (y1 - y0) / 40000));
+      const lum = [];
+      for (let y = y0; y < y1; y += step) for (let x = x0; x < x1; x += step) lum.push(lumAt(x, y));
+      const med = [...lum].sort((a, b) => a - b)[lum.length >> 1];
+      for (let y = y0; y < y1; y += step) for (let x = x0; x < x1; x += step) {
+        if (Math.abs(lumAt(x, y) - med) < 70) continue;
+        const i = (y * c.width + x) * 4;
+        inkSum = inkSum.map((v, k) => v + px[i + k]); inkN++;
+      }
+    }
+    const ink = inkN > 20 ? toHex(inkSum.map((v) => v / inkN)) : null;
+    // Alignment: which edge of the lines lines up best.
+    const sd = (a) => { const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+    let align = null;
+    if (chosen.length >= 2) {
+      const spreads = { left: sd(chosen.map((l) => l.x)), center: sd(chosen.map((l) => l.x + l.w / 2)), right: sd(chosen.map((l) => l.x + l.w)) };
+      align = Object.keys(spreads).sort((a, b) => spreads[a] - spreads[b])[0];
+    }
+    const lineH = [...chosen.map((l) => l.h)].sort((a, b) => a - b)[chosen.length >> 1];
+    // Small text (header, logo line…) – kept as-is in new designs. Widened to catch logo icons.
+    const quoteArea = unionBox(chosen);
+    let marks = rawLines
+      .filter((l) => (l.confidence >= 20 || /[A-Za-z]{4,}/.test(l.text)) && (l.text.match(/[A-Za-z]/g) || []).length >= 3)
+      .map((l) => ({ x: l.bbox.x0 / c.width, y: l.bbox.y0 / c.height, w: (l.bbox.x1 - l.bbox.x0) / c.width, h: (l.bbox.y1 - l.bbox.y0) / c.height }))
+      .filter((l) => l.h < refH * .75 && l.w < .9 && overlapArea(l, quoteArea) < l.w * l.h * .2)
+      .map((l) => clipBox({ x: l.x - l.h * ar * 2.2, y: l.y - l.h * .6, w: l.w + l.h * ar * 2.8, h: l.h * 2.2 }));
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < marks.length && !again; i++) for (let j = i + 1; j < marks.length && !again; j++) {
+        if (overlapArea(marks[i], marks[j]) > 0) { marks = marks.filter((_, k) => k !== i && k !== j).concat([unionBox([marks[i], marks[j]])]); again = true; }
+      }
+    }
+    return { boxes, marks, ink, align, lineH };
+  }
+
+  // Fill boxes from their surroundings (smooth blend of the edges) – works well on
+  // plain, gradient and soft backgrounds.
+  function inpaint(src, boxes) {
+    const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0);
+    for (const b of boxes || []) {
+      const x0 = Math.max(0, Math.floor(b.x * W) - 1), y0 = Math.max(0, Math.floor(b.y * H) - 1);
+      const x1 = Math.min(W - 1, Math.ceil((b.x + b.w) * W) + 1), y1 = Math.min(H - 1, Math.ceil((b.y + b.h) * H) + 1);
+      const w = x1 - x0 + 1, h = y1 - y0 + 1;
+      if (w < 4 || h < 4) continue;
+      const id = ctx.getImageData(x0, y0, w, h), p = id.data;
+      const px = (x, y) => { const i = (y * w + x) * 4; return [p[i], p[i + 1], p[i + 2], p[i + 3]]; };
+      const smooth = (arr) => arr.map((_, i) => {
+        const s = [0, 0, 0, 0]; let n = 0;
+        for (let k = -4; k <= 4; k++) { const v = arr[i + k]; if (v) { for (let j = 0; j < 4; j++) s[j] += v[j]; n++; } }
+        return s.map((a) => a / n);
+      });
+      const top = smooth(Array.from({ length: w }, (_, x) => px(x, 0)));
+      const bot = smooth(Array.from({ length: w }, (_, x) => px(x, h - 1)));
+      const left = smooth(Array.from({ length: h }, (_, y) => px(0, y)));
+      const right = smooth(Array.from({ length: h }, (_, y) => px(w - 1, y)));
+      // Edge pixels that clearly belong to something else (hair, a photo) would streak
+      // into the fill – replace them with the typical background colour.
+      const all = [...top, ...bot, ...left, ...right];
+      const med = [0, 1, 2, 3].map((k) => { const v = all.map((c) => c[k]).sort((x, y) => x - y); return v[v.length >> 1]; });
+      for (const arr of [top, bot, left, right]) arr.forEach((c, i) => { if (colorDist(c, med) > 70) arr[i] = med; });
+      for (let y = 1; y < h - 1; y++) {
+        const ty = y / (h - 1), dy = Math.min(y, h - 1 - y), wv = 1 / (dy * dy);
+        for (let x = 1; x < w - 1; x++) {
+          const tx = x / (w - 1), dx = Math.min(x, w - 1 - x), wh = 1 / (dx * dx);
+          const i = (y * w + x) * 4;
+          for (let k = 0; k < 4; k++) {
+            const hv = left[y][k] * (1 - tx) + right[y][k] * tx;
+            const vv = top[x][k] * (1 - ty) + bot[x][k] * ty;
+            p[i + k] = (hv * wh + vv * wv) / (wh + wv);
+          }
+        }
+      }
+      ctx.putImageData(id, x0, y0);
+    }
+    return c;
+  }
+
+  // Template with its old text removed (cached until the erase boxes change).
+  function getClean(t) {
+    const key = JSON.stringify(t.erase || []);
+    if (t._cleanKey !== key) {
+      t._clean = t.erase && t.erase.length ? inpaint(t.img, t.erase) : t.img;
+      t._cleanKey = key;
+      t._bases = {};
+    }
+    return t._clean;
+  }
+
+  // Base image for an arrangement. When our photo replaces the template's photo,
+  // the old photo is blended away first so it doesn't ghost through the soft edges.
+  function getBase(t, arr) {
+    const clean = getClean(t);
+    if (!arr.feather || !arr.photo) return clean;
+    const area = arr.clear || arr.photo; // the template's whole old photo
+    const key = JSON.stringify(area);
+    t._bases = t._bases || {};
+    if (!t._bases[key]) t._bases[key] = inpaint(clean, [area]);
+    return t._bases[key];
+  }
+
+  // Photo with soft (faded) edges, except edges that touch the canvas border.
+  function drawFeathered(ctx, img, x, y, w, h, W, H) {
+    const t = document.createElement('canvas');
+    t.width = Math.max(1, Math.round(w)); t.height = Math.max(1, Math.round(h));
+    const tc = t.getContext('2d');
+    drawCover(tc, img, 0, 0, t.width, t.height, 0.5, 0.35);
+    const f = Math.min(t.width, t.height) * .14;
+    tc.globalCompositeOperation = 'destination-out';
+    const strip = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+      const g = tc.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      tc.fillStyle = g;
+      tc.fillRect(rx, ry, rw, rh);
+    };
+    if (x > W * .01) strip(0, 0, f, 0, 0, 0, f, t.height);
+    if (x + w < W * .99) strip(t.width, 0, t.width - f, 0, t.width - f, 0, f, t.height);
+    if (y > H * .01) strip(0, 0, 0, f, 0, 0, t.width, f);
+    if (y + h < H * .99) strip(0, t.height, 0, t.height - f, 0, t.height - f, t.width, f);
+    ctx.drawImage(t, x, y);
+  }
+
+  function drawPhotoPlaceholder(ctx, x, y, w, h) {
+    ctx.fillStyle = '#cfd8e3';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#7d8ea3';
+    ctx.font = `600 ${Math.round(Math.min(w, h) * .1)}px Inter`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Your photo', x + w / 2, y + h / 2);
+    ctx.textAlign = 'left';
+  }
+
+  // Background colours of the template (cached): under the text, and overall.
+  function refColors(tpl) {
+    const key = `${tpl._cleanKey}|${JSON.stringify(tpl.photo)}`;
+    if (tpl._refKey === key && tpl._ref) return tpl._ref;
+    const { d, GW, GH } = makeGrid(getClean(tpl), 48);
+    let sum = [0, 0, 0], n = 0;
+    const p = tpl.photo;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      if (p && x / GW >= p.x && x / GW <= p.x + p.w && y / GH >= p.y && y / GH <= p.y + p.h) continue;
+      const i = (y * GW + x) * 4;
+      if (d[i + 3] < 128) continue;
+      sum = sum.map((v, k) => v + d[i + k]); n++;
+    }
+    const bg = tpl.palette.bg;
+    tpl._ref = { bg, bg2: n ? toHex(sum.map((v) => v / n)) : bg };
+    tpl._refKey = key;
+    return tpl._ref;
+  }
+
+  // Copy a small piece of the template (header, logo…) with soft edges.
+  function drawPatch(ctx, img, src, dst, W, H) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const t = document.createElement('canvas');
+    t.width = Math.max(1, Math.round(dst.w * W)); t.height = Math.max(1, Math.round(dst.h * H));
+    const tc = t.getContext('2d');
+    tc.drawImage(img, src.x * iw, src.y * ih, src.w * iw, src.h * ih, 0, 0, t.width, t.height);
+    const f = Math.min(t.width, t.height) * .3;
+    tc.globalCompositeOperation = 'destination-out';
+    const strip = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+      const g = tc.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      tc.fillStyle = g; tc.fillRect(rx, ry, rw, rh);
+    };
+    if (dst.x > .005) strip(0, 0, f, 0, 0, 0, f, t.height);
+    if (dst.x + dst.w < .995) strip(t.width, 0, t.width - f, 0, t.width - f, 0, f, t.height);
+    if (dst.y > .005) strip(0, 0, 0, f, 0, 0, t.width, f);
+    if (dst.y + dst.h < .995) strip(0, t.height, 0, t.height - f, 0, t.height - f, t.width, f);
+    ctx.drawImage(t, dst.x * W, dst.y * H);
+  }
+
+  // Build a NEW design in the style of the template: same layout, background
+  // colours, fade, quote colour/size/alignment and small marks – with our photo + whisper.
+  // ---------------------------------------------------------------------------
+  // Template merge: keep the real template (old text erased, old photo removed),
+  // colour-match our photo to it and blend it in with soft edges.
+  // ---------------------------------------------------------------------------
+  function channelStats(src, region) {
+    const { d, GW, GH } = makeGrid(src, 64);
+    const sum = [0, 0, 0], sq = [0, 0, 0];
+    let n = 0;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      if (region && !(x / GW >= region.x && x / GW <= region.x + region.w && y / GH >= region.y && y / GH <= region.y + region.h)) continue;
+      const i = (y * GW + x) * 4;
+      if (d[i + 3] < 128) continue;
+      for (let k = 0; k < 3; k++) { sum[k] += d[i + k]; sq[k] += d[i + k] ** 2; }
+      n++;
+    }
+    if (!n) return null;
+    const mean = sum.map((v) => v / n);
+    return { mean, std: sq.map((v, k) => Math.max(8, Math.sqrt(Math.max(0, v / n - mean[k] ** 2)))) };
+  }
+
+  // Photo drawn into a w×h canvas (cover), with its colours pulled towards the template's.
+  function gradedPhoto(img, w, h, target, strength = .45, ay = .3, ax = .5) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    drawCover(ctx, img, 0, 0, c.width, c.height, ax, ay);
+    const srcStats = target && channelStats(c);
+    if (!srcStats) return c;
+    const id = ctx.getImageData(0, 0, c.width, c.height), p = id.data;
+    const a = [0, 1, 2].map((k) => target.std[k] / srcStats.std[k]);
+    for (let i = 0; i < p.length; i += 4) for (let k = 0; k < 3; k++) {
+      const mapped = (p[i + k] - srcStats.mean[k]) * a[k] + target.mean[k];
+      p[i + k] = p[i + k] + (mapped - p[i + k]) * strength;
+    }
+    ctx.putImageData(id, 0, 0);
+    return c;
+  }
+
+  // Draw a canvas with per-side soft fades (in px); sides touching the canvas edge stay hard.
+  function drawSoft(ctx, src, x, y, fades) {
+    const t = document.createElement('canvas');
+    t.width = src.width; t.height = src.height;
+    const tc = t.getContext('2d');
+    tc.drawImage(src, 0, 0);
+    tc.globalCompositeOperation = 'destination-out';
+    const strip = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+      const g = tc.createLinearGradient(x0, y0, x1, y1);
+      [[0, 1], [.2, .88], [.45, .55], [.7, .22], [1, 0]].forEach(([o, a]) => g.addColorStop(o, `rgba(0,0,0,${a})`));
+      tc.fillStyle = g; tc.fillRect(rx, ry, rw, rh);
+    };
+    const { l = 0, r = 0, t: tp = 0, b = 0 } = fades;
+    if (l) strip(0, 0, l, 0, 0, 0, l, t.height);
+    if (r) strip(t.width, 0, t.width - r, 0, t.width - r, 0, r, t.height);
+    if (tp) strip(0, 0, 0, tp, 0, 0, t.width, tp);
+    if (b) strip(0, t.height, 0, t.height - b, 0, t.height - b, t.width, b);
+    ctx.drawImage(t, x, y);
+  }
+
+  // Template background for an arrangement (cached): old text erased; when our photo
+  // replaces the template's photo, that is blended away too; mirrored layouts are flipped
+  // (with the small header/logo marks put back unflipped afterwards).
+  // Remove the template's own photo by continuing the background from the text side
+  // into the photo area (as if the template never had a photo). dir = text → photo.
+  function extendFill(src, region, dir) {
+    const W = src.width || src.naturalWidth, H = src.height || src.naturalHeight;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0);
+    const r = { x0: Math.max(0, Math.floor(region.x * W)), y0: Math.max(0, Math.floor(region.y * H)), x1: Math.min(W, Math.ceil((region.x + region.w) * W)), y1: Math.min(H, Math.ceil((region.y + region.h) * H)) };
+    const horiz = dir === 'right' || dir === 'left';
+    const band = Math.max(4, Math.round((horiz ? W : H) * .05));
+    // sample a band of background just before the photo, on the text side
+    let bx0, by0, bw, bh;
+    if (dir === 'right') { bx0 = Math.max(0, r.x0 - band); by0 = 0; bw = r.x0 - bx0; bh = H; }
+    if (dir === 'left') { bx0 = r.x1; by0 = 0; bw = Math.min(W, r.x1 + band) - r.x1; bh = H; }
+    if (dir === 'down') { bx0 = 0; by0 = Math.max(0, r.y0 - band); bw = W; bh = r.y0 - by0; }
+    if (dir === 'up') { bx0 = 0; by0 = r.y1; bw = W; bh = Math.min(H, r.y1 + band) - r.y1; }
+    if (bw < 2 || bh < 2) return c;
+    const d = ctx.getImageData(bx0, by0, bw, bh).data;
+    const n = horiz ? bh : bw; // one colour per row (horizontal) or per column (vertical)
+    let prof = Array.from({ length: n }, (_, i) => {
+      const s = [0, 0, 0, 0]; let k = 0;
+      const len = horiz ? bw : bh;
+      for (let j = 0; j < len; j++) {
+        const idx = horiz ? (i * bw + j) * 4 : (j * bw + i) * 4;
+        for (let q = 0; q < 4; q++) s[q] += d[idx + q];
+        k++;
+      }
+      return s.map((v) => v / k);
+    });
+    const rad = Math.max(3, Math.round(n * .02)); // smooth the profile (no streaks)
+    prof = prof.map((_, i) => { const s = [0, 0, 0, 0]; let k = 0; for (let j = i - rad; j <= i + rad; j++) if (prof[j]) { for (let q = 0; q < 4; q++) s[q] += prof[j][q]; k++; } return s.map((v) => v / k); });
+    const out = ctx.getImageData(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0), p = out.data, ow = r.x1 - r.x0;
+    for (let y = 0; y < r.y1 - r.y0; y++) for (let x = 0; x < ow; x++) {
+      const col = horiz ? prof[Math.min(n - 1, r.y0 + y - by0)] : prof[Math.min(n - 1, r.x0 + x - bx0)];
+      const i = (y * ow + x) * 4;
+      for (let q = 0; q < 4; q++) p[i + q] = col[q];
+    }
+    ctx.putImageData(out, r.x0, r.y0);
+    return c;
+  }
+
+  function mergeBase(tpl, arr, replacePhoto) {
+    const clean = getClean(tpl);
+    const key = `${tpl._cleanKey}|${replacePhoto ? JSON.stringify(tpl.photo) : '-'}|${arr.mirrored ? 'm' : ''}`;
+    tpl._merge = tpl._merge || {};
+    if (tpl._merge[key]) return tpl._merge[key];
+    let base = clean;
+    if (replacePhoto && tpl.photo) {
+      const p = tpl.photo, t = tpl.text; // the template's own photo + text areas (unmirrored)
+      const horiz = Math.abs((p.x + p.w / 2) - (t.x + t.w / 2)) >= Math.abs((p.y + p.h / 2) - (t.y + t.h / 2));
+      const dir = horiz ? (p.x + p.w / 2 > t.x + t.w / 2 ? 'right' : 'left') : (p.y + p.h / 2 > t.y + t.h / 2 ? 'down' : 'up');
+      // reach a bit further towards the text so the old photo's soft edge goes too
+      const grow = { right: { x: p.x - .06, y: 0, w: p.w + .06, h: 1 }, left: { x: p.x, y: 0, w: p.w + .06, h: 1 }, down: { x: 0, y: p.y - .06, w: 1, h: p.h + .06 }, up: { x: 0, y: p.y, w: 1, h: p.h + .06 } }[dir];
+      base = extendFill(base, clipBox(grow), dir);
+    }
+    if (arr.mirrored) {
+      if (tpl.marks && tpl.marks.length) base = inpaint(base, tpl.marks);
+      const f = document.createElement('canvas');
+      f.width = base.width || base.naturalWidth; f.height = base.height || base.naturalHeight;
+      const fc = f.getContext('2d');
+      fc.translate(f.width, 0); fc.scale(-1, 1); fc.drawImage(base, 0, 0);
+      base = f;
+    }
+    tpl._merge = { [key]: base, ...Object.fromEntries(Object.entries(tpl._merge).slice(-5)) };
+    return base;
+  }
+
+  // Lift a small mark (logo, header letters) off its background: keep only pixels that
+  // clearly differ from the surrounding colour, so it can sit on a new photo.
+  function liftMark(img, box) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(box.w * iw)); c.height = Math.max(1, Math.round(box.h * ih));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, box.x * iw, box.y * ih, box.w * iw, box.h * ih, 0, 0, c.width, c.height);
+    const id = ctx.getImageData(0, 0, c.width, c.height), p = id.data;
+    const border = [];
+    for (let x = 0; x < c.width; x++) for (const y of [0, c.height - 1]) border.push((y * c.width + x) * 4);
+    for (let y = 0; y < c.height; y++) for (const x of [0, c.width - 1]) border.push((y * c.width + x) * 4);
+    const bg = [0, 1, 2].map((k) => { const v = border.map((i) => p[i + k]).sort((a, b) => a - b); return v[v.length >> 1]; });
+    for (let i = 0; i < p.length; i += 4) {
+      const dist = colorDist([p[i], p[i + 1], p[i + 2]], bg);
+      p[i + 3] = Math.round(255 * Math.min(1, Math.max(0, (dist - 30) / 60)));
+    }
+    ctx.putImageData(id, 0, 0);
+    return c;
+  }
+
+  // Soft shadow/glow behind the text so it stays readable on any photo.
+  function textScrim(ctx, t, W, H, color, alpha) {
+    const cx = (t.x + t.w / 2) * W, cy = (t.y + t.h / 2) * H;
+    ctx.save();
+    ctx.translate(cx, cy); ctx.scale(t.w * W * .75, t.h * H * .9);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, rgba(color, alpha)); g.addColorStop(.6, rgba(color, alpha * .6)); g.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // Blur a region (downscale/upscale) with soft edges – hides leftovers of old text.
+  function softBlur(ctx, src, box, W, H) {
+    const t = document.createElement('canvas');
+    t.width = Math.max(1, Math.round(box.w * W / 14)); t.height = Math.max(1, Math.round(box.h * H / 14));
+    const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+    t.getContext('2d').drawImage(src, box.x * sw, box.y * sh, box.w * sw, box.h * sh, 0, 0, t.width, t.height);
+    const u = document.createElement('canvas');
+    u.width = Math.round(box.w * W); u.height = Math.round(box.h * H);
+    const ux = u.getContext('2d'); ux.imageSmoothingQuality = 'high'; ux.drawImage(t, 0, 0, u.width, u.height);
+    const f = Math.min(u.width, u.height) * .3;
+    drawSoft(ctx, u, box.x * W, box.y * H, { l: f, r: f, t: f, b: f });
+  }
+
+  function renderPhotoBgTemplate({ tpl, arr, style, img, text, ctx, W, H }) {
+    const base = getClean(tpl);
+    const t = { ...arr.text };
+    const full = img && arr.photoMode === 'full';
+    if (full) { // our photo replaces the whole template photo, in the template's colours
+      ctx.drawImage(gradedPhoto(img, W, H, channelStats(base), .5), 0, 0);
+    } else {
+      ctx.drawImage(base, 0, 0, W, H);
+      if (tpl.erase && tpl.erase.length) {
+        const u = unionBox(tpl.erase);
+        softBlur(ctx, base, clipBox({ x: u.x - .04, y: u.y - .04, w: u.w + .08, h: u.h + .08 }), W, H);
+      }
+    }
+    if (arr.align === 'center') { const cx = t.x + t.w / 2, w = Math.min(.86, Math.max(t.w, .76)); t.x = Math.min(Math.max(.07, cx - w / 2), .93 - w); t.w = w; }
+    if (t.h < .2) { const cy = t.y + t.h / 2; t.y = Math.max(.05, cy - .1); t.h = .2; }
+    for (const mk of tpl.marks || []) { // keep the text clear of logo/header
+      if (overlapArea(t, mk) <= 0) continue;
+      if (mk.y + mk.h / 2 < t.y + t.h / 2) { const b = t.y + t.h; t.y = mk.y + mk.h + .01; t.h = b - t.y; } else t.h = mk.y - .01 - t.y;
+    }
+    if (img && !full) { // our photo rises from the free side of the quote, fading into the template
+      const below = t.y + t.h / 2 < .6;
+      const r = below ? { y: Math.min(.8, t.y + t.h * .75), h: 0 } : { y: 0, h: Math.max(.2, t.y + t.h * .25) };
+      if (below) r.h = 1 - r.y;
+      // crop around the person: keep the photo's subject inside the visible strip
+      img._facts = img._facts || photoFacts({ img });
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      const vf = Math.min(1, (r.h * H) / (W * ih / iw)); // visible share of the photo height
+      const top = Math.min(Math.max(0, img._facts.cy - vf * (below ? .45 : .55)), 1 - vf);
+      const ay = vf < 1 ? top / (1 - vf) : .5;
+      const ph = gradedPhoto(img, W, r.h * H, channelStats(base), .5, ay);
+      drawSoft(ctx, ph, 0, r.y * H, below ? { t: r.h * H * .5 } : { b: r.h * H * .5 });
+    }
+    const inkLight = relLum(hexRgb(style.onLight)) > .5;
+    textScrim(ctx, t, W, H, inkLight ? '#000000' : '#ffffff', inkLight ? .32 : .35);
+    if (full) for (const mk of tpl.marks || []) ctx.drawImage(liftMark(tpl.img, mk), mk.x * W, mk.y * H, mk.w * W, mk.h * H);
+    const lineSize = tpl.lineH ? tpl.lineH * H * 1.1 : W * .06;
+    const maxSize = Math.round(Math.min(W * .075, Math.max(W * .045, lineSize)));
+    drawWhisper(ctx, W, H, text, style, { ...t, align: arr.align, valign: 'middle', maxSize }, inkLight, style.onLight);
+  }
+
+  function renderTemplateCanvas({ tpl, v, img, text, brand, logo, canvas, skipPhoto = false }) {
+    const { W, H } = templateSize(tpl);
+    const { arr, style } = tplView(tpl, v);
+    canvas = canvas || document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (tpl.photoBg) {
+      renderPhotoBgTemplate({ tpl, arr, style, img: skipPhoto ? null : img, text, ctx, W, H });
+      if (tpl.brand) { drawBrand(ctx, W, H, brand, 'top-right', rgba(style.onLight, .75)); drawLogo(ctx, W, H, logo, 'bottom-left'); }
+      return canvas;
+    }
+    const p = arr.photo;
+    const photoImg = skipPhoto ? null : img;
+    const placing = !!(p && (photoImg || !skipPhoto));
+
+    // 1) The real template as background.
+    if (arr.photoBehind) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); }
+    const base = mergeBase(tpl, arr, placing && !arr.photoBehind);
+    if (!arr.photoBehind) ctx.drawImage(base, 0, 0, W, H);
+
+    // Which side is the photo on, relative to the text?
+    const t0 = arr.text;
+    const horiz = p ? Math.abs((p.x + p.w / 2) - (t0.x + t0.w / 2)) >= Math.abs((p.y + p.h / 2) - (t0.y + t0.h / 2)) : true;
+    const photoAfter = p ? (horiz ? p.x + p.w / 2 > t0.x + t0.w / 2 : p.y + p.h / 2 > t0.y + t0.h / 2) : true;
+
+    // 2) Our photo, colour-matched and blended in.
+    if (placing) {
+      const [x, y, w, h] = [p.x * W, p.y * H, p.w * W, p.h * H];
+      if (!photoImg) drawPhotoPlaceholder(ctx, x, y, w, h);
+      else {
+        const edges = [p.x < .03, p.y < .03, p.x + p.w > .97, p.y + p.h > .97];
+        const soft = !arr.photoBehind && (edges.filter(Boolean).length >= 2 || p.w * p.h >= .3);
+        const target = channelStats(base) || null;
+        const ph = gradedPhoto(photoImg, w, h, target, soft ? .45 : .25);
+        if (!soft) ctx.drawImage(ph, x, y); // framed spot: fill it exactly
+        else {
+          const m = Math.min(w, h), big = (horiz ? w : h) * .5, small = m * .14;
+          const toward = (side) => (horiz ? (photoAfter ? side === 'l' : side === 'r') : (photoAfter ? side === 't' : side === 'b'));
+          const fade = (side, touching) => (touching ? 0 : toward(side) ? big : small);
+          drawSoft(ctx, ph, x, y, { l: fade('l', edges[0]), t: fade('t', edges[1]), r: fade('r', edges[2]), b: fade('b', edges[3]) });
+        }
+      }
+      if (arr.photoBehind) ctx.drawImage(base, 0, 0, W, H);
+    }
+
+    // 3) Header / logo marks back on top (mirrored layouts, or where the photo covered them).
+    for (const mk of tpl.marks || []) {
+      const dst = arr.mirrored ? mirrorBox(mk) : mk;
+      const covered = placing && photoImg && overlapArea(dst, p) > dst.w * dst.h * .3;
+      if (arr.mirrored && !covered) drawPatch(ctx, tpl.img, mk, dst, W, H);
+      // header hidden under our photo → write the header text back in the same spot
+      if (covered && dst.y < .15 && brand.trim()) drawBrand(ctx, W, H, brand, dst.x + dst.w / 2 > .6 ? 'top-right' : dst.x + dst.w / 2 < .4 ? 'top-left' : 'top-center', rgba(style.onLight, .8));
+    }
+
+    // 4) The whisper: use the whole free area, readable size, template's text colour.
+    const t = { ...t0 };
+    if (p && placing) {
+      if (horiz) {
+        const top = Math.max(.07, Math.min(t.y, .22));
+        t.h = Math.max(t.h, .86 - top); t.y = top;
+        if (photoAfter) t.w = Math.max(t.w, p.x - .035 - t.x);
+        else { const right = t.x + t.w; t.x = Math.min(t.x, p.x + p.w + .035); t.w = right - t.x; }
+      } else {
+        if (photoAfter) t.h = Math.max(t.h, p.y - .03 - t.y);
+        else { const bottom = t.y + t.h; t.y = Math.min(t.y, p.y + p.h + .03); t.h = bottom - t.y; }
+        const cx = t.x + t.w / 2, w2 = Math.min(.86, Math.max(t.w, .8));
+        t.x = Math.min(Math.max(.07, cx - w2 / 2), .93 - w2); t.w = w2;
+      }
+      for (const mk of tpl.marks || []) { // stay clear of header/logo
+        const m2 = arr.mirrored ? mirrorBox(mk) : mk;
+        if (overlapArea(t, m2) <= 0) continue;
+        if (m2.y + m2.h / 2 < t.y + t.h / 2) { const b = t.y + t.h; t.y = m2.y + m2.h + .01; t.h = b - t.y; } else t.h = m2.y - .01 - t.y;
+      }
+    }
+    const lineSize = tpl.lineH ? tpl.lineH * H * 1.1 : W * .06;
+    const maxSize = Math.round(Math.min(W * .075, Math.max(W * .045, lineSize)));
+    const valign = horiz ? arr.valign : 'middle';
+    drawWhisper(ctx, W, H, text, style, { ...t, align: arr.align, valign, maxSize }, false, style.onLight);
+
+    if (tpl.brand) {
+      drawBrand(ctx, W, H, brand, 'top-right', rgba(style.onLight, .75));
+      drawLogo(ctx, W, H, logo, 'bottom-left');
+    }
+    return canvas;
+  }
+
+  function render({ img, layout, style, text, brand, logo, W, H }) {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = style.panel;
+    ctx.fillRect(0, 0, W, H);
+    const out = layout.draw(ctx, W, H, img, style);
+    drawWhisper(ctx, W, H, text, style, out.text, out.dark);
+    const brandOnPhoto = out.brand.endsWith('-on-photo');
+    const brandColor = out.brandColor || (out.dark || brandOnPhoto ? 'rgba(255,255,255,.85)' : rgba(style.onLight, .75));
+    if (out.brand !== 'none') drawBrand(ctx, W, H, brand, out.brand.replace('-on-photo', ''), brandColor);
+    if (out.logo !== 'none') drawLogo(ctx, W, H, logo, out.logo);
+    return toJpeg(canvas);
+  }
+
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+  const state = { images: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0 };
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, props = {}, children = []) => {
+    const n = Object.assign(document.createElement(tag), props);
+    children.forEach((c) => n.append(c));
+    return n;
+  };
+  // Line icons (24×24, stroke) used across the UI.
+  const ICONS = {
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    'check-all': '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+    sparkles: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+    download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+    upload: '<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1 1"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1-1"/>',
+    scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+    type: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+    quote: '<path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 3-1.5 5-4 6"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 3-1.5 5-4 6"/>',
+  };
+  const ic = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  const iconBtn = (cls, icon, label, title) => {
+    const b = el('button', { className: cls, title: title || label || '' });
+    b.innerHTML = ic(icon) + (label ? `<span>${label}</span>` : '');
+    if (!label) b.setAttribute('aria-label', title);
+    return b;
+  };
+  document.querySelectorAll('[data-icon]').forEach((n) => n.insertAdjacentHTML('afterbegin', ic(n.dataset.icon)));
+  const lc = document.getElementById('layoutCount'); if (lc) lc.textContent = LAYOUTS.length;
+
+  const setStatus = (msg, err = false) => { const s = $('#status'); s.textContent = msg; s.classList.toggle('err', err); };
+  const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'whisper';
+
+  // ---------------------------------------------------------------------------
+  // Options UI
+  // ---------------------------------------------------------------------------
+  function buildChips(container, items, swatch) {
+    items.forEach((it) => {
+      const input = el('input', { type: 'checkbox', checked: it.on, value: it.id });
+      const kids = [input];
+      if (swatch) kids.push(el('span', { className: 'sw', style: `background:${it.onLight}` }));
+      kids.push(document.createTextNode(it.name));
+      const chip = el('label', { className: 'chip' }, kids);
+      if (swatch) chip.style.fontFamily = `"${it.family}", serif`;
+      container.append(chip);
+    });
+  }
+  const checked = (sel, list) => [...document.querySelectorAll(`${sel} input:checked`)].map((i) => list.find((x) => x.id === i.value));
+
+  // ---------------------------------------------------------------------------
+  // Images
+  // ---------------------------------------------------------------------------
+  function loadImage(src) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error('Could not load image'));
+      img.src = src;
+    });
+  }
+
+  function renderImageList() {
+    const list = $('#imageList');
+    list.replaceChildren();
+    state.images.forEach((im) => {
+      if (im.loading) { list.append(el('div', { className: 'thumb loading', textContent: 'Loading…' })); return; }
+      const btn = iconBtn('icon-btn', 'x', '', 'Remove image');
+      btn.onclick = () => { state.images = state.images.filter((x) => x !== im); renderImageList(); };
+      const kids = [el('img', { src: im.src }), btn];
+      if (im.picked) kids.push(el('span', { className: 'pick-badge', textContent: 'Best pick', title: 'Auto-picked from the Drive folder' }));
+      list.append(el('div', { className: 'thumb', title: im.name }, kids));
+    });
+  }
+
+  async function addFiles(files) {
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue;
+      const src = URL.createObjectURL(f);
+      try {
+        state.images.push({ id: `img${++state.seq}`, name: f.name.replace(/\.[^.]+$/, ''), src, img: await loadImage(src) });
+      } catch { setStatus(`Could not read ${f.name}`, true); }
+    }
+    renderImageList();
+  }
+
+  function driveId(link) {
+    const m = link.match(/\/d\/([\w-]{10,})/) || link.match(/[?&]id=([\w-]{10,})/);
+    if (m) return m[1];
+    return /^[\w-]{20,}$/.test(link) ? link : null;
+  }
+
+  const folderId = (link) => { const m = link.match(/\/folders\/([\w-]{10,})/) || link.match(/folderview\?(?:[^#]*&)?id=([\w-]{10,})/); return m ? m[1] : null; };
+  // `…/open?id=…` and bare ids can be a folder or a file: try as a folder first.
+  const maybeFolder = (link) => (!/\/file\/d\/|uc\?|thumbnail\?/.test(link) ? (link.match(/[?&]id=([\w-]{10,})/) || link.match(/^([\w-]{25,})$/) || [])[1] || null : null);
+
+  // Run `fn` over `items`, a few at a time.
+  async function pool(items, n, fn) {
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+  }
+
+  async function loadDriveImage(id, name, size) {
+    const res = await fetch(`/api/drive?id=${encodeURIComponent(id)}${size ? `&sz=${size}` : ''}`);
+    if (!res.ok) throw new Error(await res.text());
+    const src = URL.createObjectURL(await res.blob());
+    return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src) };
+  }
+
+  // A whole Drive folder: check every photo with a small preview, then load
+  // only the ones that suit the pattern best (in full quality).
+  async function addDriveFolder(fid) {
+    setStatus('Reading the Google Drive folder…');
+    const res = await fetch(`/api/drive-folder?id=${encodeURIComponent(fid)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not read the folder.');
+    const files = data.files.filter((f) => !/\.(pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|mp4|mov|avi|mkv|mp3|wav|psd|ai|svg|json|html?)$/i.test(f.name || ''));
+    if (!files.length) throw new Error('No photos found in that folder.');
+    const text = $('#whisper').value;
+    const scored = [];
+    let done = 0;
+    await pool(files, 6, async (f) => {
+      try {
+        const im = await loadDriveImage(f.id, f.name, 360);
+        scored.push({ f, score: photoPickScore(im, f.name, text) });
+        URL.revokeObjectURL(im.src);
+      } catch { /* not an image or not shared */ }
+      setStatus(`Checking folder photos ${++done} / ${files.length}…`);
+    });
+    if (!scored.length) throw new Error('Could not open the photos in that folder.');
+    scored.sort((p, q) => q.score - p.score);
+    const want = $('#pickCount').value;
+    const pick = want === 'all' ? scored : scored.slice(0, Number(want));
+    let ok = 0;
+    for (const [n, p] of pick.entries()) {
+      setStatus(`Loading the best photos ${n + 1} / ${pick.length}…`);
+      const placeholder = { loading: true };
+      state.images.push(placeholder);
+      renderImageList();
+      try {
+        Object.assign(placeholder, await loadDriveImage(p.f.id, (p.f.name || '').replace(/\.[^.]+$/, ''), 2000), { loading: false, picked: true });
+        ok++;
+      } catch { state.images = state.images.filter((x) => x !== placeholder); }
+      renderImageList();
+    }
+    return { ok, total: files.length };
+  }
+
+  let driveBusy = null;
+  function addDrive() { // one run at a time; Generate waits for it
+    if (!driveBusy) driveBusy = addDriveLinks().finally(() => { driveBusy = null; });
+    return driveBusy;
+  }
+  async function addDriveLinks() {
+    const links = $('#driveLinks').value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
+    if (!links.length) return setStatus('Paste a Google Drive folder link or file links.', true);
+    if (location.protocol === 'file:') return setStatus('Google Drive needs the app server. Run "npm start" and open http://localhost:3000', true);
+    const btn = $('#addDrive');
+    btn.disabled = true;
+    let ok = 0;
+    const failed = [], notes = [];
+    for (const link of links) {
+      const fid = folderId(link);
+      if (fid) {
+        try { const r = await addDriveFolder(fid); ok += r.ok; notes.push(`picked the ${r.ok} best of ${r.total} photos in the folder`); } catch (e) { failed.push(e.message); }
+        continue;
+      }
+      const mf = maybeFolder(link);
+      if (mf) {
+        try { const r = await addDriveFolder(mf); ok += r.ok; notes.push(`picked the ${r.ok} best of ${r.total} photos in the folder`); continue; } catch { /* not a folder → try as a single file */ }
+      }
+      const id = driveId(link);
+      if (!id) { failed.push(link); continue; }
+      const placeholder = { loading: true };
+      state.images.push(placeholder);
+      renderImageList();
+      try {
+        Object.assign(placeholder, await loadDriveImage(id), { loading: false });
+        ok++;
+      } catch {
+        state.images = state.images.filter((x) => x !== placeholder);
+        failed.push(link);
+      }
+      renderImageList();
+    }
+    btn.disabled = false;
+    if (failed.length) setStatus(`Added ${ok}. ${failed.length} failed — ${failed.length === 1 && !failed[0].startsWith('http') ? failed[0] : 'check they are shared as "Anyone with the link".'}`, true);
+    else { setStatus(`Added ${ok} image(s) from Google Drive${notes.length ? ` — ${notes.join('; ')}` : ''}.`); $('#driveLinks').value = ''; }
+  }
+
+  const drop = $('#drop');
+  $('#fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+  ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
+  $('#addDrive').onclick = addDrive;
+  // Pasting a link adds it straight away (no need to press the button).
+  $('#driveLinks').addEventListener('paste', () => setTimeout(() => { if ($('#driveLinks').value.includes('drive.google.com')) addDrive(); }, 50));
+
+  $('#logoInput').onchange = async (e) => {
+    const f = e.target.files[0];
+    const prev = $('#logoPreview');
+    prev.replaceChildren();
+    state.logo = null;
+    if (!f) return;
+    const src = URL.createObjectURL(f);
+    state.logo = await loadImage(src);
+    prev.append(el('img', { src }));
+  };
+
+  // ---------------------------------------------------------------------------
+  // Custom templates – saved in the browser (IndexedDB) so they persist.
+  // ---------------------------------------------------------------------------
+  const TPL_FIELDS = ['id', 'name', 'blob', 'text', 'photo', 'photoBehind', 'feather', 'clear', 'photoBg', 'marks', 'ink', 'textAlign', 'lineH', 'align', 'valign', 'alts', 'palette', 'erase', 'brand', 'on', 'created'];
+  const store = {
+    db: null,
+    async open() {
+      if (this.db) return this.db;
+      this.db = await new Promise((res, rej) => {
+        const r = indexedDB.open('sadguru-whispers', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('templates', { keyPath: 'id' });
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      return this.db;
+    },
+    async run(mode, fn) {
+      const db = await this.open();
+      return new Promise((res, rej) => {
+        const tx = db.transaction('templates', mode);
+        const req = fn(tx.objectStore('templates'));
+        tx.oncomplete = () => res(req && req.result);
+        tx.onerror = () => rej(tx.error);
+      });
+    },
+    all() { return this.run('readonly', (s) => s.getAll()); },
+    put(tpl) { return this.run('readwrite', (s) => s.put(Object.fromEntries(TPL_FIELDS.map((k) => [k, tpl[k]])))); },
+    del(id) { return this.run('readwrite', (s) => s.delete(id)); },
+  };
+  const saveTpl = () => {}; // references are not saved: they last for this session only
+
+  async function hydrateTemplate(rec) {
+    const src = URL.createObjectURL(rec.blob);
+    const tpl = { ...rec, src, img: await loadImage(src) };
+    tpl.erase = tpl.erase || [];
+    if (tpl.photoBg === undefined && tpl.palette) { // templates saved before photo-background support
+      tpl.photoBg = analyzeTemplate(getClean(tpl), { withPhoto: true, oldText: unionBox(tpl.erase), ink: tpl.ink, textAlign: tpl.textAlign }).photoBg;
+    }
+    // Upgrade templates saved by earlier versions (no ideas/palette yet).
+    if (!tpl.palette) {
+      const f = analyzeTemplate(getClean(tpl), { withPhoto: !!tpl.photo, oldText: unionBox(tpl.erase) });
+      tpl.palette = f.palette;
+      tpl.alts = f.alts;
+    }
+    return tpl;
+  }
+
+  function renderTplList() {
+    const list = $('#tplList');
+    if (!state.templates.length) {
+      list.replaceChildren(el('p', { className: 'hint', textContent: 'Add a finished post as a reference. Every idea follows its pattern. A new reference replaces the old one, and references are not saved after you close the page.' }));
+      return;
+    }
+    list.replaceChildren(...state.templates.map((t) => {
+      const cb = el('input', { type: 'checkbox', checked: t.on, title: 'Use in combinations' });
+      cb.onchange = () => { t.on = cb.checked; saveTpl(t); };
+      const edit = iconBtn('tpl-btn', 'edit', '', 'Edit template');
+      edit.onclick = () => openEditor(t);
+      const del = iconBtn('tpl-btn del', 'trash', '', 'Delete template');
+      del.onclick = async () => {
+        if (!confirm(`Delete template "${t.name}"?`)) return;
+        state.templates = state.templates.filter((x) => x !== t);
+        URL.revokeObjectURL(t.src);
+        dropIdeasNotFrom(state.templates);
+        renderTplList();
+        store.del(t.id).catch(() => {});
+      };
+      const pic = [el('img', { src: t.src }), cb];
+      if (isPatternRef(t)) pic.push(el('span', { className: 'pat-badge', textContent: 'Pattern' }));
+      return el('div', { className: 'tpl-item', title: isPatternRef(t) ? `${t.name} — every idea follows this pattern` : t.name }, [
+        el('label', {}, pic),
+        el('div', { className: 'tpl-name', textContent: t.name }),
+        el('div', { className: 'tpl-btns' }, [edit, del]),
+      ]);
+    }));
+  }
+
+  // Remove references saved by earlier versions — old references are never reused.
+  store.all().then((recs) => Promise.all(recs.map((r) => store.del(r.id)))).catch(() => {});
+
+  async function findOldText(img) {
+    setStatus('Reading the text on the template… (the first time downloads the text reader, ~10 MB)');
+    try {
+      return await detectTextBoxes(img);
+    } catch {
+      setStatus('Could not read the template text automatically — use "Erase" in the editor to mark it by hand.', true);
+      return { boxes: [], marks: [], ink: null, align: null, lineH: null };
+    }
+  }
+
+  // Remove ideas made from references that are gone (approved images are kept),
+  // and start the idea list fresh for the new reference.
+  function dropIdeasNotFrom(refs) {
+    const keep = (r) => r.status === 'approved' || !r.src || !r.src.pat || (r.src.pat.ref && refs.includes(r.src.pat.ref)) || (!r.src.pat.ref && !refs.length);
+    for (const r of state.results) if (!keep(r)) URL.revokeObjectURL(r.url);
+    state.results = state.results.filter(keep);
+    state.shown.clear(); state.used.clear(); state.varCursor.clear();
+    renderResults(); updateMoreLabel(0);
+  }
+
+  $('#addTpl').onclick = () => $('#tplInput').click();
+  // Adding templates applies the automatic settings and saves them directly
+  // (fine-tune later with the Edit button). Several files can be added at once.
+  $('#tplInput').onchange = async (e) => {
+    const files = [...e.target.files].filter((f) => f.type.startsWith('image/'));
+    e.target.value = '';
+    if (!files.length) return;
+    const btn = $('#addTpl');
+    btn.disabled = true;
+    let added = 0;
+    for (const [n, f] of files.entries()) {
+      try {
+        const src = URL.createObjectURL(f);
+        const img = await loadImage(src);
+        const found = await findOldText(img);
+        setStatus(`Setting up template ${n + 1} of ${files.length}…`);
+        const tpl = {
+          id: `tpl-${Date.now()}-${n}`, name: f.name.replace(/\.[^.]+$/, ''), blob: f, created: Date.now() + n, src, img,
+          erase: found.boxes, marks: found.marks, ink: found.ink, textAlign: found.align, lineH: found.lineH, brand: false, on: true,
+        };
+        Object.assign(tpl, analyzeTemplate(getClean(tpl), { withPhoto: true, oldText: unionBox(tpl.erase), ink: tpl.ink, textAlign: tpl.textAlign }));
+        state.templates.push(tpl);
+        saveTpl(tpl);
+        renderTplList();
+        added++;
+      } catch {
+        setStatus(`Could not read "${f.name}".`, true);
+      }
+    }
+    btn.disabled = false;
+    if (added) { // the new reference(s) are used from now on; older ones are unticked (tick them again to mix)
+      const fresh = state.templates.slice(-added);
+      let off = 0;
+      for (const t of state.templates.filter((x) => !fresh.includes(x))) { URL.revokeObjectURL(t.src); off++; } // new references replace the old ones
+      state.templates = fresh;
+      dropIdeasNotFrom(fresh);
+      renderTplList();
+      setStatus(`${added} reference${added > 1 ? 's' : ''} added — ideas now follow ${added > 1 ? 'them' : 'it'}.${off ? ` The previous reference${off > 1 ? 's were' : ' was'} removed.` : ''}`);
+    }
+  };
+
+  // ---------- Template editor ----------
+  const ed = { tpl: null, draft: null, isNew: false, drag: null, raf: 0 };
+  const edEl = {
+    modal: $('#tplEditor'), stage: $('#stage'), canvas: $('#stageCanvas'),
+    boxText: $('#boxText'), boxPhoto: $('#boxPhoto'), eraseBoxes: $('#eraseBoxes'), name: $('#tplName'),
+    align: $('#tplAlign'), valign: $('#tplValign'), autoInfo: $('#autoInfo'), eraseInfo: $('#eraseInfo'),
+    brand: $('#tplBrand'), behind: $('#tplPhotoBehind'),
+  };
+  const drawMode = () => document.querySelector('input[name=drawMode]:checked').value;
+
+  function openEditor(tpl, isNew = false) {
+    ed.tpl = tpl;
+    ed.isNew = isNew;
+    ed.draft = { ...tpl, text: { ...tpl.text }, photo: tpl.photo ? { ...tpl.photo } : null, erase: (tpl.erase || []).map((b) => ({ ...b })) };
+    edEl.name.value = tpl.name;
+    edEl.brand.checked = tpl.brand;
+    document.querySelector('input[name=drawMode][value=text]').checked = true;
+    syncEditorFields();
+    edEl.modal.hidden = false;
+    updateEditor();
+  }
+
+  function syncEditorFields() {
+    const d = ed.draft;
+    edEl.align.value = d.align;
+    edEl.valign.value = d.valign;
+    edEl.behind.checked = !!d.photoBehind;
+    const font = fontById(d.palette.fonts[0]);
+    edEl.autoInfo.innerHTML = `<b>${font.family}</b>, color <span class="sw" style="background:${d.palette.colors[0]}"></span> ${d.palette.colors[0]}`
+      + `<br>2 layouts (as designed + mirrored) · ${d.palette.colors.length} colors · ${d.palette.fonts.length} fonts for “Another”.`;
+    edEl.eraseInfo.textContent = d.erase.length ? `${d.erase.length} text area(s) removed.` : 'No text removed.';
+    document.fonts.load(`${font.weight} 40px "${font.family}"`).then(updateEditor);
+  }
+
+  function placeBox(node, b) {
+    node.hidden = !b;
+    if (!b) return;
+    Object.assign(node.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` });
+  }
+
+  function placeEraseBoxes() {
+    edEl.eraseBoxes.replaceChildren(...ed.draft.erase.map((b) => {
+      const n = el('div', { className: 'box erase-box' });
+      placeBox(n, b);
+      return n;
+    }));
+  }
+
+  function updateEditor() {
+    cancelAnimationFrame(ed.raf);
+    ed.raf = requestAnimationFrame(() => {
+      const d = ed.draft;
+      const photo = state.images.find((i) => !i.loading);
+      const text = $('#whisper').value.trim() || 'What have you done with your time with your Guru? Be accountable for every moment.';
+      renderTemplateCanvas({ tpl: d, img: photo && photo.img, text, brand: $('#brandText').value, logo: state.logo, canvas: edEl.canvas });
+      placeBox(edEl.boxText, d.text);
+      placeBox(edEl.boxPhoto, d.photo);
+      placeEraseBoxes();
+    });
+  }
+
+  const stagePoint = (e) => {
+    const r = edEl.canvas.getBoundingClientRect();
+    return { x: clamp01((e.clientX - r.left) / r.width), y: clamp01((e.clientY - r.top) / r.height) };
+  };
+  edEl.stage.addEventListener('pointerdown', (e) => {
+    edEl.stage.setPointerCapture(e.pointerId);
+    const mode = drawMode();
+    ed.drag = { start: stagePoint(e), mode, prev: ed.draft[mode] };
+    if (mode === 'erase') ed.draft.erase.push({ x: ed.drag.start.x, y: ed.drag.start.y, w: 0, h: 0 });
+  });
+  edEl.stage.addEventListener('pointermove', (e) => {
+    if (!ed.drag) return;
+    const a = ed.drag.start, b = stagePoint(e);
+    const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    if (ed.drag.mode === 'erase') {
+      ed.draft.erase[ed.draft.erase.length - 1] = box;
+      placeEraseBoxes(); // re-render once the drag ends (erasing is heavier)
+    } else {
+      ed.draft[ed.drag.mode] = box;
+      if (ed.drag.mode === 'photo') { ed.draft.feather = false; ed.draft.clear = null; }
+      updateEditor();
+    }
+  });
+  const endDrag = () => {
+    if (!ed.drag) return;
+    if (ed.drag.mode === 'erase') {
+      const box = ed.draft.erase[ed.draft.erase.length - 1];
+      if (box.w < .01 || box.h < .01) ed.draft.erase.pop();
+      syncEditorFields();
+    } else {
+      const box = ed.draft[ed.drag.mode];
+      if (!box || box.w < .03 || box.h < .02) ed.draft[ed.drag.mode] = ed.drag.prev; // ignore accidental clicks
+    }
+    ed.drag = null;
+    updateEditor();
+  };
+  edEl.stage.addEventListener('pointerup', endDrag);
+  edEl.stage.addEventListener('pointercancel', endDrag);
+
+  edEl.align.onchange = () => { ed.draft.align = edEl.align.value; updateEditor(); };
+  edEl.valign.onchange = () => { ed.draft.valign = edEl.valign.value; updateEditor(); };
+  function redetect(withPhoto) {
+    const d = ed.draft;
+    const f = analyzeTemplate(getClean(d), { withPhoto, oldText: unionBox(d.erase), ink: d.ink, textAlign: d.textAlign });
+    Object.assign(d, f, { text: f.text, photo: f.photo });
+    syncEditorFields();
+    updateEditor();
+  }
+  $('#detectBoth').onclick = () => redetect(true);
+  $('#detectText').onclick = () => redetect(false);
+  $('#findText').onclick = async () => {
+    const b = $('#findText');
+    b.disabled = true;
+    const found = await findOldText(ed.tpl.img);
+    Object.assign(ed.draft, { erase: found.boxes, marks: found.marks, ink: found.ink, textAlign: found.align, lineH: found.lineH });
+    b.disabled = false;
+    redetect(true);
+    setStatus(ed.draft.erase.length ? 'Template text removed.' : 'No text found — draw over it with "Erase text".');
+  };
+  $('#clearErase').onclick = () => { ed.draft.erase = []; syncEditorFields(); updateEditor(); };
+  edEl.brand.onchange = () => { ed.draft.brand = edEl.brand.checked; updateEditor(); };
+  edEl.behind.onchange = () => { ed.draft.photoBehind = edEl.behind.checked; updateEditor(); };
+  $('#clearPhoto').onclick = () => { ed.draft.photo = null; ed.draft.feather = false; ed.draft.clear = null; updateEditor(); };
+
+  $('#tplCancel').onclick = () => {
+    if (ed.isNew) URL.revokeObjectURL(ed.tpl.src);
+    edEl.modal.hidden = true;
+  };
+  $('#tplSave').onclick = () => {
+    Object.assign(ed.tpl, ed.draft, { name: edEl.name.value.trim() || 'Template' });
+    if (ed.isNew) state.templates.push(ed.tpl);
+    saveTpl(ed.tpl);
+    renderTplList();
+    edEl.modal.hidden = true;
+    setStatus(`Template "${ed.tpl.name}" saved.`);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Ideas: every source (template × photo, layout × photo) has a list of
+  // variations (arrangement × colour × font). Each click takes the next unused one.
+  // ---------------------------------------------------------------------------
+  function seededShuffle(arr, seedStr) {
+    let h = 2166136261;
+    for (const ch of seedStr) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    const rand = () => {
+      h += 0x6D2B79F5;
+      let t = h;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    return arr;
+  }
+
+  function variantOrder(dims, seed) {
+    const all = [];
+    for (let a = 0; a < dims[0]; a++) for (let c = 0; c < dims[1]; c++) for (let f = 0; f < dims[2]; f++) all.push([a, c, f]);
+    const [first, ...rest] = all; // [0,0,0] = best guess comes first
+    return [first, ...seededShuffle(rest, seed)];
+  }
+
+  // Soft plain backgrounds used by built-in layouts when no photos are added.
+  const PLAIN_BGS = [
+    { id: 'plain-cream', name: 'cream', stops: ['#f7efe3', '#e6d6bf'] },
+    { id: 'plain-ivory', name: 'ivory', stops: ['#fdfcf9', '#ebe5db'] },
+    { id: 'plain-navy', name: 'navy', stops: ['#22335a', '#0f1628'] },
+  ];
+  function plainImage(i) {
+    const bg = PLAIN_BGS[i % PLAIN_BGS.length];
+    if (!bg.im) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1080;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(540, 420, 80, 540, 540, 900);
+      g.addColorStop(0, bg.stops[0]);
+      g.addColorStop(1, bg.stops[1]);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 1080, 1080);
+      c._plain = true; // lets layouts skip photo-only decorations
+      bg.im = { id: bg.id, name: bg.name, img: c };
+    }
+    return bg.im;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Whisper-only layouts (no photo): drawn on the template's own background
+  // (old quote removed, logo/header kept) or on a plain background.
+  // Each gets the free zone {top, bottom} between header and logo, and returns the text box.
+  // ---------------------------------------------------------------------------
+  const TEXT_LAYOUTS = [
+    { id: 't-center', name: 'Centered', base: 9, cat: 't-plain', draw: (ctx, W, H, s, z) => ({ x: .1, y: z.top + (z.bottom - z.top) * .2, w: .8, h: (z.bottom - z.top) * .6, align: 'center', valign: 'middle' }) },
+    { id: 't-top', name: 'Upper third', base: 7, cat: 't-plain', draw: (ctx, W, H, s, z) => ({ x: .1, y: z.top + .02, w: .8, h: (z.bottom - z.top) * .45, align: 'center', valign: 'top' }) },
+    { id: 't-bottom', name: 'Lower third', base: 7, cat: 't-plain', draw: (ctx, W, H, s, z) => ({ x: .1, y: z.top + (z.bottom - z.top) * .5, w: .8, h: (z.bottom - z.top) * .48, align: 'center', valign: 'bottom' }) },
+    {
+      id: 't-left', name: 'Left column', base: 8, cat: 't-editorial',
+      draw(ctx, W, H, s, z) {
+        ctx.fillStyle = s.onLight; ctx.fillRect(W * .08, (z.top + .08) * H, W * .006, (z.bottom - z.top - .16) * H);
+        return { x: .12, y: z.top + .06, w: .7, h: z.bottom - z.top - .12, align: 'left', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-card', name: 'Frosted card', base: 8, cat: 't-card',
+      draw(ctx, W, H, s, z, light) {
+        const y = z.top + (z.bottom - z.top) * .18, h = (z.bottom - z.top) * .64;
+        ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = W * .04; ctx.shadowOffsetY = W * .01;
+        ctx.fillStyle = light ? 'rgba(15,12,10,.42)' : 'rgba(255,255,255,.62)';
+        roundRect(ctx, W * .09, y * H, W * .82, h * H, W * .03); ctx.fill(); ctx.restore();
+        return { x: .15, y: y + .04, w: .7, h: h - .08, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-quote', name: 'Big quote mark', base: 8, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        ctx.fillStyle = rgba(s.onLight, .22); ctx.font = `700 ${Math.round(W * .3)}px Georgia, serif`; ctx.textBaseline = 'top';
+        ctx.fillText('“', W * .08, (z.top + .01) * H);
+        return { x: .12, y: z.top + .16, w: .76, h: z.bottom - z.top - .22, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-divider', name: 'Dividers', base: 8, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        const y1 = z.top + (z.bottom - z.top) * .2, y2 = z.top + (z.bottom - z.top) * .8;
+        ctx.strokeStyle = rgba(s.onLight, .75); ctx.lineWidth = W * .002;
+        for (const y of [y1, y2]) {
+          ctx.beginPath(); ctx.moveTo(W * .34, y * H); ctx.lineTo(W * .47, y * H); ctx.moveTo(W * .53, y * H); ctx.lineTo(W * .66, y * H); ctx.stroke();
+          diamond(ctx, W / 2, y * H, W * .009, rgba(s.onLight, .85));
+        }
+        return { x: .12, y: y1 + .04, w: .76, h: y2 - y1 - .08, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-frame', name: 'Frame', base: 7, cat: 't-frame',
+      draw(ctx, W, H, s, z) {
+        const y = z.top + .02, h = z.bottom - z.top - .04;
+        ctx.strokeStyle = rgba(s.onLight, .7); ctx.lineWidth = W * .003; ctx.strokeRect(W * .08, y * H, W * .84, h * H);
+        ctx.lineWidth = W * .0012; ctx.strokeRect(W * .095, (y + .015) * H, W * .81, (h - .03) * H);
+        return { x: .15, y: y + .06, w: .7, h: h - .12, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-mandala', name: 'Mandala glow', base: 7, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        const cx = W / 2, cy = (z.top + z.bottom) / 2 * H, r = Math.min(W, (z.bottom - z.top) * H) * .3;
+        petalRing(ctx, cx, cy, r * .7, 32, r * .55, r * .12, rgba(s.onLight, .08));
+        dotRing(ctx, cx, cy, r * 1.35, 72, W * .0035, rgba(s.onLight, .22));
+        return { x: .14, y: z.top + (z.bottom - z.top) * .22, w: .72, h: (z.bottom - z.top) * .56, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-band', name: 'Band', base: 7, cat: 't-card',
+      draw(ctx, W, H, s, z, light) {
+        const y = z.top + (z.bottom - z.top) * .25, h = (z.bottom - z.top) * .5;
+        const g = ctx.createLinearGradient(0, 0, W, 0);
+        const c = light ? '#000000' : '#ffffff';
+        g.addColorStop(0, rgba(c, 0)); g.addColorStop(.15, rgba(c, light ? .35 : .5)); g.addColorStop(.85, rgba(c, light ? .35 : .5)); g.addColorStop(1, rgba(c, 0));
+        ctx.fillStyle = g; ctx.fillRect(0, y * H, W, h * H);
+        return { x: .1, y: y + .03, w: .8, h: h - .06, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-vignette', name: 'Vignette', base: 7, cat: 't-dark',
+      draw(ctx, W, H) {
+        ctx.fillStyle = 'rgba(20,14,8,.42)'; ctx.fillRect(0, 0, W, H);
+        const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .2, W / 2, H / 2, Math.hypot(W, H) * .6);
+        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.6)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        return null; // default centered box, light text
+      },
+      light: true,
+    },
+    {
+      id: 't-lotus', name: 'Lotus', base: 7, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        drawLotus(ctx, W / 2, z.bottom * H, W * .26, s.onLight, .22);
+        return { x: .1, y: z.top + .03, w: .8, h: (z.bottom - z.top) * .62, align: 'center', valign: 'middle' };
+      },
+    },
+
+    // ----- More whisper-only styles -----
+    {
+      id: 't-arch', name: 'Arch outline', base: 8, cat: 't-frame',
+      draw(ctx, W, H, s, z) {
+        const x = W * .2, w = W * .6, r = w / 2, y0 = (z.top + .02) * H, y1 = (z.bottom - .02) * H;
+        ctx.setLineDash([W * .004, W * .011]); ctx.lineCap = 'round'; ctx.strokeStyle = rgba(s.onLight, .7); ctx.lineWidth = W * .004;
+        ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y0 + r); ctx.arc(x + r, y0 + r, r, Math.PI, 0); ctx.lineTo(x + w, y1); ctx.stroke();
+        ctx.setLineDash([]); ctx.lineCap = 'butt';
+        const top = (y0 + r * .55) / H;
+        return { x: .25, y: top, w: .5, h: z.bottom - .06 - top, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-circle', name: 'Circle', base: 8, cat: 't-frame',
+      draw(ctx, W, H, s, z) {
+        const cy = (z.top + z.bottom) / 2 * H, r = Math.min(W, (z.bottom - z.top) * H) * .44;
+        ctx.strokeStyle = rgba(s.onLight, .65); ctx.lineWidth = W * .003; ctx.beginPath(); ctx.arc(W / 2, cy, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = W * .0012; ctx.beginPath(); ctx.arc(W / 2, cy, r * .94, 0, Math.PI * 2); ctx.stroke();
+        return { x: .5 - r * .7 / W, y: (cy - r * .55) / H, w: r * 1.4 / W, h: r * 1.1 / H, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-corners', name: 'Corner brackets', base: 7, cat: 't-frame',
+      draw(ctx, W, H, s, z) {
+        const x0 = W * .1, x1 = W * .9, y0 = (z.top + .04) * H, y1 = (z.bottom - .04) * H, L = W * .08;
+        ctx.strokeStyle = rgba(s.onLight, .8); ctx.lineWidth = W * .005; ctx.beginPath();
+        ctx.moveTo(x0, y0 + L); ctx.lineTo(x0, y0); ctx.lineTo(x0 + L, y0); ctx.moveTo(x1 - L, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + L);
+        ctx.moveTo(x1, y1 - L); ctx.lineTo(x1, y1); ctx.lineTo(x1 - L, y1); ctx.moveTo(x0 + L, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - L); ctx.stroke();
+        return { x: .16, y: z.top + .1, w: .68, h: z.bottom - z.top - .2, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-split', name: 'Side panel', base: 7, cat: 't-card',
+      draw(ctx, W, H, s, z, light) {
+        const g = ctx.createLinearGradient(0, 0, W * .62, 0);
+        const c = light ? '#000000' : '#ffffff';
+        g.addColorStop(0, rgba(c, light ? .45 : .62)); g.addColorStop(.8, rgba(c, light ? .3 : .45)); g.addColorStop(1, rgba(c, 0));
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W * .62, H);
+        return { x: .07, y: z.top + .04, w: .46, h: z.bottom - z.top - .08, align: 'left', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-underline', name: 'Brush underline', base: 7, cat: 't-editorial',
+      draw(ctx, W, H, s, z) {
+        const y = (z.top + (z.bottom - z.top) * .74) * H;
+        ctx.strokeStyle = rgba(s.onLight, .7); ctx.lineCap = 'round'; ctx.lineWidth = W * .007;
+        ctx.beginPath(); ctx.moveTo(W * .36, y); ctx.quadraticCurveTo(W * .5, y - W * .02, W * .64, y + W * .004); ctx.stroke();
+        ctx.lineWidth = W * .003; ctx.beginPath(); ctx.moveTo(W * .4, y + W * .014); ctx.quadraticCurveTo(W * .52, y, W * .6, y + W * .016); ctx.stroke(); ctx.lineCap = 'butt';
+        return { x: .1, y: z.top + (z.bottom - z.top) * .18, w: .8, h: (z.bottom - z.top) * .5, align: 'center', valign: 'bottom' };
+      },
+    },
+    {
+      id: 't-sun', name: 'Sun rays', base: 7, cat: 't-graphic',
+      draw(ctx, W, H, s, z, light) {
+        const cx = W / 2, cy = (z.top + z.bottom) / 2 * H, R = Math.hypot(W, H);
+        ctx.fillStyle = light ? 'rgba(255,240,210,.07)' : rgba(s.onLight, .06);
+        for (let i = 0; i < 40; i += 2) {
+          const a0 = i * Math.PI / 20, a1 = (i + 1) * Math.PI / 20;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R); ctx.lineTo(cx + Math.cos(a1) * R, cy + Math.sin(a1) * R); ctx.fill();
+        }
+        return null;
+      },
+    },
+    {
+      id: 't-diya', name: 'Diya', base: 8, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        drawDiya(ctx, W / 2, (z.bottom - .05) * H, Math.min(W, H) * .09);
+        return { x: .1, y: z.top + .03, w: .8, h: (z.bottom - z.top) * .62, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-ribbon', name: 'Ribbon', base: 7, cat: 't-card',
+      draw(ctx, W, H, s, z, light) {
+        const cy = (z.top + z.bottom) / 2 * H, h = (z.bottom - z.top) * H * .34, n = W * .05;
+        ctx.fillStyle = light ? 'rgba(0,0,0,.38)' : rgba(s.onLight, .16);
+        ctx.beginPath(); ctx.moveTo(W * .02, cy - h / 2); ctx.lineTo(W * .98, cy - h / 2); ctx.lineTo(W * .98 - n, cy); ctx.lineTo(W * .98, cy + h / 2);
+        ctx.lineTo(W * .02, cy + h / 2); ctx.lineTo(W * .02 + n, cy); ctx.closePath(); ctx.fill();
+        return { x: .12, y: (cy - h / 2) / H + .02, w: .76, h: h / H - .04, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-pillars', name: 'Pillars', base: 7, cat: 't-frame',
+      draw(ctx, W, H, s, z) {
+        const y0 = (z.top + .06) * H, y1 = (z.bottom - .06) * H;
+        ctx.strokeStyle = rgba(s.onLight, .6); ctx.lineWidth = W * .0025;
+        for (const x of [W * .12, W * .88]) {
+          ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
+          diamond(ctx, x, y0, W * .009, rgba(s.onLight, .8)); diamond(ctx, x, y1, W * .009, rgba(s.onLight, .8));
+        }
+        return { x: .17, y: z.top + .08, w: .66, h: z.bottom - z.top - .16, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-dots', name: 'Dotted corners', base: 6, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        dotGrid(ctx, W * .05, z.top * H, W * .2, H * .14, W * .026, W * .0038, rgba(s.onLight, .4));
+        dotGrid(ctx, W * .75, (z.bottom - .14) * H, W * .2, H * .14, W * .026, W * .0038, rgba(s.onLight, .4));
+        return null;
+      },
+    },
+    {
+      id: 't-leaves', name: 'Leaf sprigs', base: 7, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        drawSprig(ctx, W / 2, (z.top + .05) * H, W * .16, rgba(s.onLight, .55), false);
+        drawSprig(ctx, W / 2, (z.bottom - .05) * H, W * .16, rgba(s.onLight, .55), true);
+        return { x: .12, y: z.top + .12, w: .76, h: z.bottom - z.top - .24, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-om', name: 'Om watermark', base: 7, cat: 't-graphic',
+      draw(ctx, W, H, s, z, light) {
+        const size = Math.min(W, (z.bottom - z.top) * H) * .75;
+        ctx.fillStyle = light ? 'rgba(255,240,210,.09)' : rgba(s.onLight, .08);
+        ctx.font = `${Math.round(size)}px "Noto Sans Devanagari", "Kohinoor Devanagari", "Devanagari Sangam MN", serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('ॐ', W / 2, (z.top + z.bottom) / 2 * H); ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        return null;
+      },
+    },
+    {
+      id: 't-waves', name: 'Waves', base: 6, cat: 't-graphic',
+      draw(ctx, W, H, s, z) {
+        ctx.lineWidth = W * .003;
+        for (let k = 0; k < 3; k++) {
+          const y = (z.bottom - .03 - k * .025) * H; ctx.strokeStyle = rgba(s.onLight, .5 - k * .13);
+          ctx.beginPath(); ctx.moveTo(0, y);
+          for (let i = 0; i < 6; i++) ctx.quadraticCurveTo(W * (i + .5) / 6, y + (i % 2 ? 1 : -1) * H * .015, W * (i + 1) / 6, y);
+          ctx.stroke();
+        }
+        return { x: .1, y: z.top + .04, w: .8, h: (z.bottom - z.top) * .7, align: 'center', valign: 'middle' };
+      },
+    },
+    {
+      id: 't-strip', name: 'Glass strip', base: 7, cat: 't-card',
+      draw(ctx, W, H, s, z, light) {
+        ctx.fillStyle = light ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.55)';
+        ctx.fillRect(W * .2, 0, W * .6, H);
+        ctx.fillStyle = rgba(s.onLight, .5); ctx.fillRect(W * .2, 0, W * .003, H); ctx.fillRect(W * .797, 0, W * .003, H);
+        return { x: .25, y: z.top + .04, w: .5, h: z.bottom - z.top - .08, align: 'center', valign: 'middle' };
+      },
+    },
+  ];
+
+  { const tlc = document.getElementById('textLayoutCount'); if (tlc) tlc.textContent = TEXT_LAYOUTS.length; }
+
+  function drawSprig(ctx, cx, y, len, color, flip) {
+    ctx.save(); ctx.translate(cx, y); if (flip) ctx.scale(1, -1);
+    ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = len * .025;
+    for (const side of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(side * len * .5, -len * .12, side * len, 0); ctx.stroke();
+      for (let i = 1; i <= 3; i++) {
+        const x = side * len * i / 4, yy = -len * .1 * Math.sin(Math.PI * i / 4);
+        ctx.save(); ctx.translate(x, yy); ctx.rotate(side * -.6);
+        ctx.beginPath(); ctx.ellipse(0, -len * .06, len * .035, len * .08, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+    }
+    ctx.beginPath(); ctx.arc(0, 0, len * .03, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function renderTextLayout({ tl, tpl, im, style, text, brand, logo, W, H }) {
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    let zone = { top: .1, bottom: .9 };
+    if (tpl) {
+      const base = getClean(tpl);
+      ctx.drawImage(base, 0, 0, W, H);
+      if (tpl.erase && tpl.erase.length) { const u = unionBox(tpl.erase); softBlur(ctx, base, clipBox({ x: u.x - .04, y: u.y - .04, w: u.w + .08, h: u.h + .08 }), W, H); }
+      for (const m of tpl.marks || []) { // keep clear of the template's logo/header
+        if (m.y + m.h / 2 < .5) zone.top = Math.max(zone.top, m.y + m.h + .02); else zone.bottom = Math.min(zone.bottom, m.y - .02);
+      }
+      zone.top = Math.max(.05, zone.top); zone.bottom = Math.min(.95, zone.bottom);
+      if (zone.bottom - zone.top < .35) zone = { top: .1, bottom: .9 };
+    } else {
+      drawCover(ctx, im.img, 0, 0, W, H, .5, .5);
+      zone = { top: .1, bottom: .88 };
+    }
+    let light = relLum(hexRgb(style.onLight)) > .5;
+    if (!tpl && photoFacts(im).lum < 110 && !light) { style = { ...style, onLight: style.onDark && style.onDark.startsWith('#') ? style.onDark : '#fbf7f0' }; light = true; } // dark plain background → light text
+    if (tl.light && !light) { style = { ...style, onLight: '#fbf7f0' }; light = true; }
+    const spec = tl.draw(ctx, W, H, style, zone, light) || { x: .1, y: zone.top + (zone.bottom - zone.top) * .2, w: .8, h: (zone.bottom - zone.top) * .6, align: 'center', valign: 'middle' };
+    if (tpl && tl.cat !== 't-card') textScrim(ctx, spec, W, H, light ? '#000000' : '#ffffff', light ? .28 : .3);
+    const lineSize = tpl && tpl.lineH ? tpl.lineH * H * 1.15 : W * .062;
+    const maxSize = Math.round(Math.min(W * .08, Math.max(W * .048, lineSize)));
+    drawWhisper(ctx, W, H, text, style, { ...spec, maxSize }, light, style.onLight);
+    if (!tpl) { // plain background: add header + logo from Branding
+      if (brand.trim()) drawBrand(ctx, W, H, brand, 'top-center', light ? 'rgba(255,255,255,.85)' : rgba(style.onLight, .75));
+      drawLogo(ctx, W, H, logo, 'bottom-center');
+    }
+    return toJpeg(canvas);
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Colour themes for whisper-only ideas (no template, no photo).
+  // ---------------------------------------------------------------------------
+  const THEMES = [
+    { id: 'saffron', name: 'Saffron Dawn', base: 8, bg: ['#fff4e0', '#f6c98f'], type: 'linear', ink: '#8a3b12', accent: '#d86a1c', fonts: ['classic', 'saffron', 'elegant'] },
+    { id: 'sandal', name: 'Sandalwood', base: 8, bg: ['#f6ead8', '#dfc39c'], type: 'radial', ink: '#5b3a1e', accent: '#a8743a', fonts: ['classic', 'elegant', 'ink'] },
+    { id: 'midnight', name: 'Midnight', base: 8, bg: ['#24365f', '#0b1224'], type: 'radial', ink: '#f6ead8', accent: '#e8c27a', fonts: ['elegant', 'saffron', 'clean'] },
+    { id: 'maroon', name: 'Temple Maroon', base: 8, bg: ['#5e1d1d', '#220707'], type: 'radial', ink: '#f5d58a', accent: '#d4a24c', fonts: ['saffron', 'elegant', 'classic'] },
+    { id: 'blush', name: 'Lotus Blush', base: 7, bg: ['#fdf0f2', '#f1c6d1'], type: 'linear', ink: '#74283f', accent: '#c2577a', fonts: ['elegant', 'ink', 'classic'] },
+    { id: 'sage', name: 'Sage', base: 7, bg: ['#f0f4ec', '#c6d6bc'], type: 'linear', ink: '#2c4630', accent: '#5f8a52', fonts: ['ink', 'clean', 'elegant'] },
+    { id: 'ivory', name: 'Ivory Minimal', base: 7, bg: ['#fcfbf8', '#e9e3d9'], type: 'radial', ink: '#2b2622', accent: '#8a7a68', fonts: ['clean', 'ink', 'elegant'] },
+    { id: 'ocean', name: 'Ocean Calm', base: 7, bg: ['#e9f2f8', '#b6cfe2'], type: 'linear', ink: '#1b3a58', accent: '#3a78aa', fonts: ['clean', 'elegant', 'ink'] },
+    { id: 'sunset', name: 'Sunset', base: 8, bg: ['#f6a35c', '#c2405a'], type: 'linear', ink: '#fffaf0', accent: '#ffe2b3', fonts: ['saffron', 'clean', 'elegant'] },
+    { id: 'charcoal', name: 'Charcoal', base: 7, bg: ['#3b3734', '#141210'], type: 'radial', ink: '#f2ede6', accent: '#c9a86a', fonts: ['clean', 'elegant', 'saffron'] },
+    { id: 'lavender', name: 'Lavender Dusk', base: 7, bg: ['#f1ebf8', '#cbbbe4'], type: 'linear', ink: '#3b275f', accent: '#7656ab', fonts: ['elegant', 'ink', 'clean'] },
+    { id: 'terracotta', name: 'Terracotta', base: 7, bg: ['#f6e6d8', '#d8946c'], type: 'radial', ink: '#561f0c', accent: '#a5441c', fonts: ['classic', 'ink', 'saffron'] },
+  ];
+
+  // Textured background for a theme (gradient + soft glow + fine grain), cached.
+  function themeImage(th) {
+    if (th._im) return th._im;
+    const c = document.createElement('canvas');
+    c.width = c.height = 1080;
+    const ctx = c.getContext('2d');
+    const g = th.type === 'radial' ? ctx.createRadialGradient(540, 420, 60, 540, 540, 900) : ctx.createLinearGradient(0, 0, 1080, 1080);
+    g.addColorStop(0, th.bg[0]); g.addColorStop(1, th.bg[1]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 1080, 1080);
+    const glow = ctx.createRadialGradient(780, 260, 0, 780, 260, 620);
+    glow.addColorStop(0, 'rgba(255,255,255,.16)'); glow.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, 1080, 1080);
+    let seed = [...th.id].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7);
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 9000; i++) { // fine paper grain
+      ctx.fillStyle = rnd() > .5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.04)';
+      ctx.fillRect(rnd() * 1080, rnd() * 1080, 1.6, 1.6);
+    }
+    c._plain = true;
+    th._im = { id: `theme-${th.id}`, name: th.name, img: c };
+    return th._im;
+  }
+
+  function themeTextStyle(th, v) {
+    const font = fontById(th.fonts[v.f % th.fonts.length]);
+    const bgMid = mix(hexRgb(th.bg[0]), hexRgb(th.bg[1]), .5);
+    const colors = [th.ink, toHex(contrast(hexRgb(th.accent), bgMid) >= 3 ? hexRgb(th.accent) : readable(hexRgb(th.accent), bgMid))];
+    const ink = colors[v.c % colors.length];
+    return { ...font, name: font.family, onLight: ink, onDark: ink, panel: th.bg[0] };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Photo pattern — the style of a reference design such as the Sadguru Whispers
+  // posts: full-bleed photo with a soft matte look and folded-paper texture, a
+  // centred header (logo + spaced title) and the whisper in a light sans with its
+  // key phrase in bold italic. Ideas change photo, key phrase, alignment, tone
+  // and font, but always keep the reference's pattern.
+  // ---------------------------------------------------------------------------
+  const PATTERN_FONTS = [
+    { id: 'josefin', family: 'Josefin Sans', light: 300, bold: 700 },
+    { id: 'jost', family: 'Jost', light: 300, bold: 600 },
+    { id: 'poppins', family: 'Poppins', light: 300, bold: 600 },
+  ];
+  const PATTERN_TONES = [
+    { id: 'Matte', filter: 'saturate(.86) contrast(.93) brightness(1.03)', tint: null },
+    { id: 'Warm', filter: 'saturate(.8) contrast(.9) brightness(1.04) sepia(.14)', tint: 'rgba(255,190,140,.35)' },
+    { id: 'Soft', filter: 'saturate(.68) contrast(.86) brightness(1.07)', tint: 'rgba(170,190,225,.35)' },
+  ];
+  const DEFAULT_PATTERN = { id: 'sadguru', name: 'Sadguru Whispers', aspect: 1, header: null, headerLight: true, headerBox: { x: .3, y: .06, w: .4, h: .1 }, text: { x: .085, w: .66 }, align: 'left', lineH: .056 };
+
+  // Treat a reference as a photo pattern when its picture fills the whole design.
+  const isPatternRef = () => true; // every reference design is followed as a pattern
+
+  // Where the picture is empty: edge detail + skin (faces, hands) per cell, so the
+  // whisper never sits on a person.
+  function sceneGrid(c) {
+    const gr = makeGrid(c, 48), skin = new Float32Array(gr.N);
+    for (let i = 0; i < gr.N; i++) {
+      const r = gr.d[i * 4], g = gr.d[i * 4 + 1], b = gr.d[i * 4 + 2];
+      const y = .299 * r + .587 * g + .114 * b, cb = 128 - .1687 * r - .3313 * g + .5 * b, cr = 128 + .5 * r - .4187 * g - .0813 * b;
+      skin[i] = y > 55 && cr > 137 && cr < 178 && cb > 82 && cb < 128 && r > g && r > b ? 1 : 0;
+    }
+    return { ...gr, skin };
+  }
+  // Cost of putting text in a box (pixels): busy detail, skin, uneven light all count against it.
+  function zoneCost(sg, box, W, H) {
+    const x0 = Math.max(0, Math.floor(box.x / W * sg.GW)), x1 = Math.min(sg.GW, Math.ceil((box.x + box.w) / W * sg.GW));
+    const y0 = Math.max(0, Math.floor(box.y / H * sg.GH)), y1 = Math.min(sg.GH, Math.ceil((box.y + box.h) / H * sg.GH));
+    let e = 0, sk = 0, l = 0, l2 = 0, n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * sg.GW + x, L = .299 * sg.d[i * 4] + .587 * sg.d[i * 4 + 1] + .114 * sg.d[i * 4 + 2];
+      e += sg.edge[i]; sk += sg.skin[i]; l += L; l2 += L * L; n++;
+    }
+    if (!n) return 1e9;
+    const sd = Math.sqrt(Math.max(0, l2 / n - (l / n) ** 2));
+    return e / n + (sk / n) * 120 + sd * .12;
+  }
+
+  // Cut the header (logo + title) out of the reference: keep only the fine detail
+  // that stands out from the smoothed background, so it can sit on any photo.
+  function extractHeader(img) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const s = Math.min(1, 1000 / iw);
+    const w = Math.round(iw * s), fullH = ih * s, h = Math.round(fullH * .3);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, 0, 0, iw, ih * .3, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data;
+    const b = document.createElement('canvas'); b.width = w; b.height = h;
+    const bx = b.getContext('2d', { willReadFrequently: true });
+    bx.drawImage(c, 0, 0);
+    bx.filter = `blur(${Math.max(4, Math.round(w / 45))}px)`;
+    bx.drawImage(c, 0, 0);
+    const bp = bx.getImageData(0, 0, w, h).data;
+    const diff = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) diff[i] = Math.hypot(px[i * 4] - bp[i * 4], px[i * 4 + 1] - bp[i * 4 + 1], px[i * 4 + 2] - bp[i * 4 + 2]);
+    const thr = 42;
+    // bands of rows that hold marks, each with its horizontal extent
+    const bands = [];
+    let cur = null;
+    const gapMax = Math.round(fullH * .012);
+    for (let y = Math.round(fullH * .01); y < h; y++) {
+      let n = 0, x0 = w, x1 = 0;
+      for (let x = Math.round(w * .08); x < w * .92; x++) if (diff[y * w + x] > thr) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; }
+      if (n >= 2) {
+        if (cur && y - cur.y1 <= gapMax) { cur.y1 = y; cur.x0 = Math.min(cur.x0, x0); cur.x1 = Math.max(cur.x1, x1); cur.n += n; } else { cur = { y0: y, y1: y, x0, x1, n }; bands.push(cur); }
+      }
+    }
+    for (const bd of bands) { // keep the main centred group of columns (drops cloud/leaf bits at the sides)
+      const cols = new Float32Array(w);
+      for (let y = bd.y0; y <= bd.y1; y++) for (let x = bd.x0; x <= bd.x1; x++) if (diff[y * w + x] > thr) cols[x]++;
+      const runs = [];
+      let r = null;
+      for (let x = bd.x0; x <= bd.x1; x++) {
+        if (cols[x]) { if (r && x - r.x1 <= w * .07) { r.x1 = x; r.m += cols[x]; } else { r = { x0: x, x1: x, m: cols[x] }; runs.push(r); } }
+      }
+      const best = runs.filter((q) => Math.abs((q.x0 + q.x1) / 2 / w - .5) < .14).sort((p, q) => q.m - p.m)[0];
+      if (best) { bd.x0 = best.x0; bd.x1 = best.x1; }
+    }
+    const centred = (bd) => { const m = (bd.x0 + bd.x1) / 2 / w, bw = (bd.x1 - bd.x0) / w; return m > .38 && m < .62 && bw < .62 && bd.y1 - bd.y0 >= 3; };
+    const start = bands.findIndex(centred);
+    if (start < 0) return null;
+    const hd = { ...bands[start] };
+    for (let i = start + 1; i < bands.length; i++) { // logo + title sit close together
+      const bd = bands[i];
+      if (bd.y0 - hd.y1 > fullH * .03 || !centred(bd)) break;
+      hd.y1 = bd.y1; hd.x0 = Math.min(hd.x0, bd.x0); hd.x1 = Math.max(hd.x1, bd.x1);
+    }
+    const hh = (hd.y1 - hd.y0) / fullH, hw = (hd.x1 - hd.x0) / w;
+    if (hh < .02 || hh > .2 || hw < .1 || hw > .75 || hd.y0 / fullH > .2) return null;
+    const pad = Math.round(w * .01);
+    const X0 = Math.max(0, hd.x0 - pad), Y0 = Math.max(0, hd.y0 - pad), X1 = Math.min(w - 1, hd.x1 + pad), Y1 = Math.min(h - 1, hd.y1 + pad);
+    const o = document.createElement('canvas'); o.width = X1 - X0 + 1; o.height = Y1 - Y0 + 1;
+    const ox = o.getContext('2d');
+    const od = ox.createImageData(o.width, o.height);
+    // Keep only crisp marks: strong pixels in groups of a few, plus their soft edges.
+    // (Faint cloud/leaf specks of the old photo are dropped.)
+    const OW = o.width, OH = o.height, strong = new Uint8Array(OW * OH), keep = new Uint8Array(OW * OH);
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) strong[y * OW + x] = diff[(y + Y0) * w + x + X0] > 48 ? 1 : 0;
+    const seen = new Uint8Array(OW * OH);
+    for (let i0 = 0; i0 < OW * OH; i0++) {
+      if (!strong[i0] || seen[i0]) continue;
+      const comp = [i0]; seen[i0] = 1;
+      for (let k = 0; k < comp.length; k++) {
+        const i = comp[k], x = i % OW, y = (i / OW) | 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+          const nx = x + dx, ny = y + dy, j = ny * OW + nx;
+          if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && strong[j] && !seen[j]) { seen[j] = 1; comp.push(j); }
+        }
+      }
+      let peak = 0;
+      for (const i of comp) peak = Math.max(peak, diff[(((i / OW) | 0) + Y0) * w + (i % OW) + X0]);
+      if (comp.length >= 5 && peak > 70) for (const i of comp) keep[i] = 1;
+    }
+    const near = new Uint8Array(OW * OH), R = 2;
+    for (let i = 0; i < OW * OH; i++) if (keep[i]) {
+      const x = i % OW, y = (i / OW) | 0;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < OW && ny < OH) near[ny * OW + nx] = 1; }
+    }
+    let lum = 0, wsum = 0;
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      const i = y * w + x, j = ((y - Y0) * o.width + (x - X0)) * 4;
+      const a = near[(y - Y0) * OW + x - X0] ? Math.min(1, Math.max(0, (diff[i] - 22) / 48)) : 0;
+      od.data[j] = px[i * 4]; od.data[j + 1] = px[i * 4 + 1]; od.data[j + 2] = px[i * 4 + 2]; od.data[j + 3] = Math.round(a * 255);
+      lum += a * (.299 * px[i * 4] + .587 * px[i * 4 + 1] + .114 * px[i * 4 + 2]); wsum += a;
+    }
+    ox.putImageData(od, 0, 0);
+    return { canvas: o, light: wsum ? lum / wsum > 150 : true, box: { x: X0 / w, y: Y0 / fullH, w: o.width / w, h: o.height / fullH } };
+  }
+
+  function patternOf(tpl) {
+    if (tpl._pat) return tpl._pat;
+    const iw = tpl.img.naturalWidth, ih = tpl.img.naturalHeight;
+    let hd = null;
+    try { hd = extractHeader(tpl.img); } catch { /* drawn header instead */ }
+    const t = unionBox(tpl.erase);
+    const text = t && t.w > .3 ? { x: Math.min(.2, Math.max(.06, t.x)), w: Math.min(.86, Math.max(.55, t.w)), y: t.y } : DEFAULT_PATTERN.text;
+    tpl._pat = {
+      id: tpl.id, name: tpl.name, ref: tpl, aspect: ih / iw,
+      header: hd && hd.canvas, headerLight: hd ? hd.light : true, headerBox: hd ? hd.box : DEFAULT_PATTERN.headerBox,
+      text, align: tpl.textAlign === 'center' ? 'center' : 'left',
+      lineH: tpl.lineH ? Math.min(.07, Math.max(.042, tpl.lineH)) : DEFAULT_PATTERN.lineH,
+    };
+    return tpl._pat;
+  }
+
+  // Pixel geometry of the pattern on a W×H canvas (header on top, whisper below it).
+  function patGeom(pat, W, H) {
+    const refH = W * pat.aspect;
+    const oy = Math.max(0, H - refH) * .3;
+    const hb = pat.headerBox;
+    const header = { x: hb.x * W, y: oy + hb.y * refH, w: hb.w * W, h: hb.h * refH };
+    if (!pat.header) { header.x = W * .25; header.w = W * .5; }
+    const below = header.y + header.h + W * .035;
+    const textY = pat.text.y != null ? Math.max(below - W * .015, oy + pat.text.y * refH) : below; // where the reference has its quote
+    return { header, textX: pat.text.x * W, textY, textW: pat.text.w * W, textMaxH: W * .27 + Math.max(0, H - refH) * .12 };
+  }
+
+  // How well a photo suits the pattern: calm area for header + whisper on top,
+  // the subject below. Also finds the best crop.
+  function patternFit(im, pat, W, H) {
+    const key = `${pat.id}|${W}x${H}`;
+    im._fit = im._fit || {};
+    if (im._fit[key]) return im._fit[key];
+    const img = im.img;
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const gr = im._grid || (im._grid = makeGrid(img, 64));
+    const { d, GW, GH, edge } = gr;
+    const g = patGeom(pat, W, H);
+    const zoneY1 = Math.min(.62, (g.textY + g.textMaxH * .8) / H);
+    const scale = Math.max(W / iw, H / ih), sw = W / scale / iw, sh = H / scale / ih;
+    const axs = sw < .85 ? [.5, .3, .7] : [.5], ays = sh < .85 ? [0, .2, .4, .6] : [.5];
+    let best = null;
+    for (const ax of axs) for (const ay of ays) {
+      const sx = (1 - sw) * ax, sy = (1 - sh) * ay;
+      let ze = 0, zn = 0, zl = 0, zl2 = 0, re = 0, rn = 0;
+      for (let gy = 0; gy < GH; gy++) {
+        const oy = ((gy + .5) / GH - sy) / sh;
+        if (oy < 0 || oy > 1) continue;
+        for (let gx = 0; gx < GW; gx++) {
+          const ox = ((gx + .5) / GW - sx) / sw;
+          if (ox < 0 || ox > 1) continue;
+          const i = gy * GW + gx;
+          if (oy < zoneY1) {
+            if (ox < .04 || ox > .96) continue;
+            const L = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2];
+            ze += edge[i]; zl += L; zl2 += L * L; zn++;
+          } else { re += edge[i]; rn++; }
+        }
+      }
+      if (!zn) continue;
+      ze /= zn; zl /= zn; re = rn ? re / rn : ze;
+      const sd = Math.sqrt(Math.max(0, zl2 / zn - zl * zl));
+      const score = 10 - ze * .32 - sd * .025 + Math.min(3.5, Math.max(0, re - ze) * .14) - (zl > 225 ? 1.5 : 0) - (Math.min(iw, ih) < 700 ? 1.5 : 0) - Math.abs(ax - .5) * .6;
+      if (!best || score > best.score) best = { ax, ay, score, lum: zl };
+    }
+    im._fit[key] = best || { ax: .5, ay: .5, score: 0, lum: 128 };
+    return im._fit[key];
+  }
+
+  // Fine folded-paper texture (blended over the photo), cached per size.
+  const paperCache = new Map();
+  function paperTexture(W, H) {
+    const k = `${W}x${H}`;
+    if (paperCache.has(k)) return paperCache.get(k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    let seed = 1234567;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    x.fillStyle = '#808080'; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 28; i++) { // soft uneven blotches
+      const r = (.12 + rnd() * .35) * W, gx = rnd() * W, gy = rnd() * H, l = rnd() < .5 ? '255,255,255' : '0,0,0';
+      const g = x.createRadialGradient(gx, gy, 0, gx, gy, r);
+      g.addColorStop(0, `rgba(${l},.06)`); g.addColorStop(1, `rgba(${l},0)`);
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+    }
+    const fy = H * .445, fx = W * .335;
+    x.fillStyle = 'rgba(0,0,0,.035)'; x.fillRect(0, 0, fx, fy); x.fillRect(fx, fy, W - fx, H - fy);
+    x.fillStyle = 'rgba(255,255,255,.03)'; x.fillRect(fx, 0, W - fx, fy);
+    const crease = (horiz, pos, k2) => {
+      const pts = [];
+      for (let i = 0; i <= 30; i++) { const t = i / 30, j = (rnd() - .5) * W * .0025; pts.push(horiz ? [t * W, pos + j] : [pos + j, t * H]); }
+      const stroke = (off, color, lw) => {
+        x.beginPath();
+        pts.forEach(([a, b], i) => { const p = horiz ? [a, b + off] : [a + off, b]; if (i) x.lineTo(...p); else x.moveTo(...p); });
+        x.strokeStyle = color; x.lineWidth = lw; x.stroke();
+      };
+      x.save(); x.filter = `blur(${Math.max(1, W * .004)}px)`; stroke(W * .003, `rgba(0,0,0,${.25 * k2})`, W * .007); x.restore();
+      stroke(0, `rgba(255,255,255,${.6 * k2})`, Math.max(1, W * .0016));
+      stroke(W * .002, `rgba(0,0,0,${.28 * k2})`, Math.max(1, W * .001));
+    };
+    crease(true, fy, 1); crease(false, fx, .5);
+    for (let i = 0; i < 45; i++) { // fine wrinkles
+      let px0 = rnd() * W, py0 = rnd() * H;
+      const ang = rnd() * Math.PI * 2, len = (.03 + rnd() * .12) * W;
+      x.beginPath(); x.moveTo(px0, py0);
+      for (let s = 0; s < 5; s++) { px0 += Math.cos(ang + (rnd() - .5)) * len / 5; py0 += Math.sin(ang + (rnd() - .5)) * len / 5; x.lineTo(px0, py0); }
+      x.strokeStyle = rnd() < .5 ? `rgba(255,255,255,${.06 + rnd() * .08})` : `rgba(0,0,0,${.05 + rnd() * .07})`;
+      x.lineWidth = 1; x.stroke();
+    }
+    const id = x.getImageData(0, 0, W, H), p = id.data;
+    for (let i = 0; i < p.length; i += 4) { const n = (rnd() - .5) * 16; p[i] += n; p[i + 1] += n; p[i + 2] += n; }
+    x.putImageData(id, 0, 0);
+    paperCache.set(k, c);
+    return c;
+  }
+
+  // ---- Whisper with an emphasised key phrase -------------------------------
+  const KEY_WORDS = /guru|god|divin|dharma|faith|soul|self|devot|grace|love|truth|peace|silen|surrender|bliss|liberat|moksha|meditat|aware|compassion|humil|gratitude|grateful|joy|blossom|light|heart|pure|purity|wisdom|karma|bhakti|seva|pray|etern|inner|still|cheer|calm|correction|ambassador|blessing|presence|kind|bliss|true|sweet/i;
+  const LEAD_STOP = /^(when|if|and|but|so|then|that|which|who|as|to|be|is|are|was|were|it|its|has|have|had|will|can|may|let|resolve|always|never|just|only|very|more|most|all|of|in|on|for|with|by|from|at|into|you|we|i|they|do|does)$/i;
+  const DETERMINER = /^(a|an|the|your|my|our|his|her|their|this|these|those)$/i;
+  const bareWord = (w) => w.replace(/[^\p{L}\p{N}'’]/gu, '');
+
+  // Words of the whisper; *marked words* are the user's own emphasis.
+  function parseWhisper(text) {
+    const words = [];
+    let inMark = false;
+    text.split('\n').forEach((para, pi) => {
+      if (pi) words.push({ br: true });
+      for (const tok of para.trim().split(/\s+/).filter(Boolean)) {
+        const stars = (tok.match(/\*/g) || []).length;
+        const opens = /^[^\p{L}\p{N}]*\*/u.test(tok), closes = /\*[^\p{L}\p{N}]*$/u.test(tok);
+        if (opens) inMark = true;
+        const em = inMark;
+        if (closes && (!opens || stars >= 2)) inMark = false;
+        const t = tok.replace(/\*/g, '');
+        if (t) words.push({ t, em, marked: stars > 0 || em });
+      }
+    });
+    return words;
+  }
+
+  // Up to three choices of key phrase (as true/false per word).
+  function emphasisOptions(words) {
+    if (words.some((w) => w.em)) return [words.map((w) => !!w.em)];
+    const clauses = [];
+    let s = null;
+    words.forEach((w, i) => {
+      if (w.br) { if (s !== null) clauses.push([s, i]); s = null; return; }
+      if (s === null) s = i;
+      if (/[,.;:!?—–]["'”’)]*$/.test(w.t)) { clauses.push([s, i + 1]); s = null; }
+    });
+    if (s !== null) clauses.push([s, words.length]);
+    const cands = [];
+    const isKey = (i) => KEY_WORDS.test(words[i].t);
+    clauses.forEach(([a, b], ci) => {
+      let st = a, en = b;
+      for (let i = a; i < b - 1; i++) if (DETERMINER.test(bareWord(words[i].t))) st = i + 1;
+      while (st < en - 1 && LEAD_STOP.test(bareWord(words[st].t))) st++;
+      if (en - st > 5) { // long clause → a short phrase around its first key word
+        let k = -1;
+        for (let i = st; i < en; i++) if (isKey(i)) { k = i; break; }
+        if (k < 0) st = en - 4;
+        else if (k - st <= 2) en = k + 1;
+        else { st = k - 1; en = Math.min(en, st + 4); }
+        while (st < en - 1 && LEAD_STOP.test(bareWord(words[st].t))) st++;
+      }
+      const n = en - st;
+      let keys = 0;
+      for (let i = st; i < en; i++) if (isKey(i)) keys++;
+      if (n < 1 || (n === 1 && !keys)) return;
+      cands.push({ st, en, score: Math.min(2, keys) * 3 + (n >= 2 && n <= 5 ? 2 : 0) - ci * .1 });
+    });
+    cands.sort((p, q) => q.score - p.score);
+    const total = words.filter((w) => !w.br).length, out = [], seen = new Set();
+    for (const c of cands) {
+      if (c.en - c.st > Math.max(2, total * .55)) continue;
+      const k = `${c.st}-${c.en}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(words.map((w, i) => i >= c.st && i < c.en));
+      if (out.length === 3) break;
+    }
+    if (!out.length) out.push(words.map(() => false));
+    return out;
+  }
+
+  const richFont = (pf, em, size) => (em ? `${pf.emStyle || 'italic'} ${pf.bold} ${size}px "${pf.family}"` : `${pf.light} ${size}px "${pf.family}"`);
+  function layoutRich(ctx, words, emph, pf, maxW, maxH, maxSize, minSize, lh) {
+    let res = null;
+    for (let size = maxSize; size >= minSize; size--) {
+      ctx.font = richFont(pf, false, size);
+      const sp = ctx.measureText(' ').width;
+      const lines = [];
+      let cur = [], cw = 0, fits = true;
+      words.forEach((w, i) => {
+        if (w.br) { lines.push({ words: cur, last: true }); cur = []; cw = 0; return; }
+        ctx.font = richFont(pf, emph[i], size);
+        const ww = { t: w.t, em: emph[i], w: ctx.measureText(w.t).width };
+        if (ww.w > maxW) fits = false;
+        const nw = cur.length ? cw + sp + ww.w : ww.w;
+        if (nw <= maxW || !cur.length) { cur.push(ww); cw = nw; } else { lines.push({ words: cur, last: false }); cur = [ww]; cw = ww.w; }
+      });
+      lines.push({ words: cur, last: true });
+      res = { size, lines, sp, fits: fits && lines.length * size * lh <= maxH };
+      if (res.fits) return res;
+    }
+    return res;
+  }
+  function drawRich(ctx, L, x, y, w, align, pf, lh, o = {}) {
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    L.lines.forEach((ln, li) => {
+      const tw = ln.words.reduce((s, wd) => s + wd.w, 0), gaps = ln.words.length - 1;
+      let sp = L.sp;
+      if (align === 'justify' && !ln.last && gaps > 0) { const j = (w - tw) / gaps; if (j < L.sp * 2.2) sp = j; }
+      let cx = x;
+      if (align === 'center') cx = x + (w - tw - gaps * sp) / 2;
+      const ink = ctx.fillStyle;
+      ln.words.forEach((wd, wi) => {
+        const yy = y + li * L.size * lh, join = wd.em && ln.words[wi + 1] && ln.words[wi + 1].em ? sp : 0;
+        if (wd.em && o.mark) { // highlighter block or underline behind the key phrase
+          const sc = ctx.shadowColor; ctx.shadowColor = 'transparent';
+          ctx.fillStyle = o.markColor;
+          if (o.mark === 'highlight') { const p = L.size * .14; ctx.fillRect(cx - p, yy + L.size * .02, wd.w + join + (join ? 0 : p * 2), L.size * 1.02); } else ctx.fillRect(cx, yy + L.size * 1.04, wd.w + join, Math.max(2, L.size * .07));
+          ctx.shadowColor = sc;
+        }
+        ctx.font = richFont(pf, wd.em, L.size);
+        ctx.fillStyle = wd.em && o.emColor ? o.emColor : ink;
+        if (wd.em && o.mark === 'highlight') { const sc = ctx.shadowColor; ctx.shadowColor = 'transparent'; ctx.fillText(wd.t, cx, yy); ctx.shadowColor = sc; } else ctx.fillText(wd.t, cx, yy);
+        cx += wd.w + sp;
+      });
+      ctx.fillStyle = ink;
+    });
+  }
+
+  function regionLum(src, box) {
+    const c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data;
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
+    return s / (d.length / 4);
+  }
+  function tintCanvas(src, color) {
+    const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+    const x = c.getContext('2d');
+    x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = color; x.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
+  // Header drawn by the app (when the reference's header could not be cut out).
+  function drawPatternHeader(ctx, W, g, logo, brand, color) {
+    let y = g.header.y;
+    if (logo) {
+      const r = logo.naturalWidth / logo.naturalHeight;
+      let lh = W * .06, lw = lh * r;
+      if (lw > W * .34) { lw = W * .34; lh = lw / r; }
+      ctx.drawImage(logo, (W - lw) / 2, y, lw, lh);
+      y += lh + W * .022;
+    } else y += W * .03;
+    if (!brand.trim()) return;
+    const size = Math.round(W * .0185), spacing = size * .95;
+    ctx.font = `400 ${size}px Poppins`;
+    ctx.textBaseline = 'top';
+    const chars = [...brand.toUpperCase()];
+    const adv = (ch) => (ch === ' ' ? size * 1.4 : ctx.measureText(ch).width + spacing);
+    const width = chars.reduce((s, ch) => s + adv(ch), -spacing);
+    let x = (W - width) / 2;
+    ctx.fillStyle = color;
+    for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, y); x += adv(ch); }
+  }
+
+  // The reference's own photo with its old whisper softened away (whisper-only ideas).
+  function refBackground(tpl) {
+    if (tpl._refBg !== undefined) return tpl._refBg;
+    tpl._refBg = null;
+    if (tpl.erase && tpl.erase.length) {
+      const base = getClean(tpl);
+      const c = document.createElement('canvas');
+      c.width = base.width || base.naturalWidth; c.height = base.height || base.naturalHeight;
+      const x = c.getContext('2d');
+      x.drawImage(base, 0, 0);
+      const u = unionBox(tpl.erase);
+      softBlur(x, base, clipBox({ x: u.x - .04, y: u.y - .04, w: u.w + .08, h: u.h + .08 }), c.width, c.height);
+      tpl._refBg = { id: `refbg-${tpl.id}`, name: tpl.name, img: c, own: true };
+    }
+    return tpl._refBg;
+  }
+
+  // ---- New backgrounds generated from the reference --------------------------
+  // The reference's colours (sky, ground, accent) drive painted scenes — clouds,
+  // misty hills, window light, leaf shadows… — in several colour moods. The top
+  // stays calm for the header + whisper; detail sits lower, like the reference.
+  const hslToRgb = ([h, s, l]) => {
+    h = (((h % 360) + 360) % 360) / 360;
+    if (!s) return [l * 255, l * 255, l * 255];
+    const q = l < .5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const f = (t) => { t = (t + 1) % 1; return 255 * (t < 1 / 6 ? p + (q - p) * 6 * t : t < .5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p); };
+    return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
+  };
+  const towardHue = (h, target, keep = .12) => target + ((((h - target) % 360) + 540) % 360 - 180) * keep; // near the target hue, keeps a little of the original
+  const css = (c, a = 1) => `rgba(${c.map((v) => Math.round(Math.max(0, Math.min(255, v)))).join(',')},${a})`;
+  const lighten = (c, t) => mix(c, [255, 255, 255], t), darken = (c, t) => mix(c, [0, 0, 0], t);
+
+  const SOFT_SKY = { top: [128, 158, 196], mid: [176, 182, 192], bottom: [150, 140, 132], accent: [226, 168, 170] };
+  function patPalette(pat) {
+    if (pat.ref) return refPalette(pat.ref);
+    if (pat.palImg) return refPalette(pat.palImg);
+    return SOFT_SKY;
+  }
+  function refPalette(tpl) {
+    if (tpl._rpal) return tpl._rpal;
+    const { d, GW, GH, N } = makeGrid(tpl.erase && tpl.erase.length ? getClean(tpl) : tpl.img, 48);
+    const avg = (y0, y1) => {
+      const s = [0, 0, 0];
+      let n = 0;
+      for (let y = Math.floor(y0 * GH); y < Math.ceil(y1 * GH); y++) for (let x = 0; x < GW; x++) { const i = (y * GW + x) * 4; s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; n++; }
+      return s.map((v) => v / n);
+    };
+    const sat = [];
+    for (let i = 0; i < N; i++) { const c = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]], [, s, l] = toHsl(c); if (l > .15 && l < .9) sat.push({ c, s }); }
+    sat.sort((a, b) => b.s - a.s);
+    const top = sat.slice(0, Math.max(1, Math.round(sat.length * .08)));
+    const mid = avg(0, 1);
+    let accent = top.length ? top.reduce((s, p) => s.map((v, k) => v + p.c[k] / top.length), [0, 0, 0]) : null;
+    if (!accent || top[0].s < .2) accent = hslToRgb([toHsl(mid)[0] + 40, .45, .62]);
+    tpl._rpal = { top: avg(0, .35), mid, bottom: avg(.6, 1), accent };
+    return tpl._rpal;
+  }
+
+  // Colour moods: the reference's own colours, then shifted versions of them.
+  const BG_MOODS = [
+    { id: 'ref', name: 'Reference colours', f: (c) => c },
+    { id: 'golden', name: 'Golden hour', f: ([h, s, l]) => [towardHue(h, 38, 0), Math.min(.72, s * .6 + .3), l * .92 + .06] },
+    { id: 'dusk', name: 'Dusk', f: ([h, s, l]) => [towardHue(h, 332, 0), Math.min(.55, s * .6 + .18), l * .86] },
+    { id: 'mist', name: 'Mist', f: ([h, s, l]) => [h, s * .35, Math.min(.92, l * .6 + .4)] },
+    { id: 'twilight', name: 'Twilight', f: ([h, s, l]) => [towardHue(h, 226, 0), Math.min(.6, s * .7 + .2), l * .55] },
+  ];
+  const shiftPal = (P, mood) => Object.fromEntries(Object.entries(P).map(([k, c]) => [k, hslToRgb(mood.f(toHsl(c)))]));
+
+  function blurLayer(W, H, px, draw) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    draw(c.getContext('2d'));
+    const o = document.createElement('canvas'); o.width = W; o.height = H;
+    const ox = o.getContext('2d'); ox.filter = `blur(${Math.max(1, px)}px)`; ox.drawImage(c, 0, 0);
+    return o;
+  }
+  function vFill(x, W, H, stops, y0 = 0, y1 = H) {
+    const g = x.createLinearGradient(0, y0, 0, y1);
+    stops.forEach(([t, c]) => g.addColorStop(t, css(c)));
+    x.fillStyle = g; x.fillRect(0, y0, W, y1 - y0);
+  }
+  function ridgePath(x, W, H, y0, amp, ph, ph2) {
+    x.beginPath(); x.moveTo(0, H);
+    for (let px = 0; px <= W + 1; px += W / 80) x.lineTo(px, y0 - amp * (.6 * Math.sin(px / W * 3.1 + ph) + .4 * Math.sin(px / W * 7.7 + ph2)));
+    x.lineTo(W, H); x.closePath();
+  }
+  function petalsOn(c, W, H, P, rnd, n, alpha) {
+    for (let i = 0; i < n; i++) {
+      const px = W * (.3 + rnd() * .75), py = H * (.42 + rnd() * .6), r = W * (.01 + rnd() * .02);
+      c.save(); c.translate(px, py); c.rotate(rnd() * Math.PI);
+      c.fillStyle = css(lighten(P.accent, .15 + rnd() * .35), alpha * (.6 + rnd() * .4));
+      c.beginPath(); c.ellipse(0, 0, r, r * .55, 0, 0, Math.PI * 2); c.fill();
+      c.restore();
+    }
+  }
+
+  // Smooth fractal noise (value noise, several octaves) — gives natural shapes.
+  function makeNoise(seed) {
+    const hash = (x, y) => {
+      let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1013904223)) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
+    const sm = (t) => t * t * (3 - 2 * t);
+    const n2 = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi), v = sm(y - yi);
+      const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    return (x, y, oct = 5) => {
+      let s = 0, amp = .5, f = 1, norm = 0;
+      for (let i = 0; i < oct; i++) { s += amp * n2(x * f + i * 17.3, y * f + i * 9.1); norm += amp; amp *= .5; f *= 2; }
+      return s / norm;
+    };
+  }
+  const smooth01 = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
+
+  // Paint fn(u, v) → [r, g, b] on a smaller grid, then scale up smoothly.
+  function paintField(W, H, k, fn) {
+    const w = Math.ceil(W / k), h = Math.ceil(H / k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d'), id = cx.createImageData(w, h), p = id.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const col = fn(x / (w - 1), y / (h - 1)), i = (y * w + x) * 4;
+      p[i] = col[0]; p[i + 1] = col[1]; p[i + 2] = col[2]; p[i + 3] = 255;
+    }
+    cx.putImageData(id, 0, 0);
+    const o = document.createElement('canvas'); o.width = W; o.height = H;
+    const ox = o.getContext('2d'); ox.imageSmoothingQuality = 'high'; ox.drawImage(c, 0, 0, W, H);
+    return o;
+  }
+
+  // Sky with real-looking clouds: lit tops, shaded undersides, lighter horizon.
+  function skyField(W, H, P, N, { coverage = .5, horizon = 1, sun = .5 } = {}) {
+    const zen = mix(P.top, darken(P.top, .2), .4), hor = lighten(P.top, .55);
+    const lit = lighten(mix(P.top, P.accent, .15), .9), shadow = mix(darken(P.top, .12), [190, 192, 200], .45);
+    return paintField(W, H, 3, (u, v) => {
+      const vv = v / horizon;
+      let sky = mix(zen, hor, Math.pow(Math.min(1, vv), 1.4));
+      const glow = Math.exp(-((u - sun) ** 2 * 6 + (vv - .95) ** 2 * 10));
+      sky = mix(sky, lighten(P.accent, .7), glow * .35);
+      if (vv > 1.02) return sky;
+      const sx = u * 2.4, sy = vv * 6.5;
+      const d = N(sx, sy, 6) - (1 - vv) * .05 * (1 - coverage);
+      const a = smooth01((d - (.62 - coverage * .2)) / .16);
+      if (a <= 0) return sky;
+      const d2 = N(sx + .02, sy - .18, 6);
+      const l = clamp01(.55 + (d - d2) * 5);
+      return mix(sky, mix(shadow, lit, l), a * .95);
+    });
+  }
+
+  // Plaster wall with fine texture and gentle light fall-off.
+  function plasterWall(W, H, wall, N) {
+    return paintField(W, H, 2, (u, v) => {
+      const t = (N(u * 14, v * 14, 4) - .5) * .14 + (N(u * 70, v * 70, 2) - .5) * .07;
+      const fall = .06 - .14 * Math.hypot(u - .65, v - .35);
+      return wall.map((c) => c * (1 + t + fall));
+    });
+  }
+  const wallTone = (P) => { const [h, s, l] = toHsl(mix(P.mid, P.bottom, .3)); return hslToRgb([h, Math.min(.35, s), Math.min(.78, Math.max(.5, l))]); };
+  // Light through a window: a sharp core plus a wide soft edge (penumbra).
+  function lightPatch(W, H, draw) {
+    const core = blurLayer(W, H, W * .005, draw), soft = blurLayer(W, H, W * .03, draw);
+    const o = document.createElement('canvas'); o.width = W; o.height = H;
+    const x = o.getContext('2d'); x.globalAlpha = .55; x.drawImage(soft, 0, 0); x.globalAlpha = .7; x.drawImage(core, 0, 0);
+    return o;
+  }
+
+  const BG_KINDS = [
+    { id: 'clouds', name: 'Cloudy sky', base: 9, draw(x, W, H, P, rnd) {
+      x.drawImage(skyField(W, H, P, makeNoise((rnd() * 1e6) | 0), { coverage: .45 + rnd() * .2, sun: .2 + rnd() * .6 }), 0, 0);
+    } },
+    { id: 'hills', name: 'Misty hills', base: 9, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0);
+      x.drawImage(skyField(W, H, P, N, { coverage: .3, horizon: .66, sun: .25 + rnd() * .5 }), 0, 0);
+      const hor = lighten(P.top, .55), far = mix(hor, darken(P.bottom, .3), .3), near = darken(mix(P.bottom, P.mid, .3), .45);
+      for (let L = 0; L < 5; L++) {
+        const t = L / 4, base = H * (.6 + L * .075), amp = H * (.05 + .025 * L);
+        x.beginPath(); x.moveTo(0, H);
+        for (let px = 0; px <= W + 2; px += W / 300) {
+          const r = (N(px / W * 2.2 + L * 7, L * 3.1, 5) - .5) * 2 * amp + (N(px / W * 70, L * 5.3, 2) - .5) * H * .012 * t; // ridge + tree line
+          x.lineTo(px, base - r);
+        }
+        x.lineTo(W, H); x.closePath();
+        const g = x.createLinearGradient(0, base - amp, 0, H);
+        g.addColorStop(0, css(mix(far, near, t))); g.addColorStop(1, css(darken(mix(far, near, t), .15)));
+        x.fillStyle = g; x.fill();
+        const fy = base + H * .02, fog = x.createLinearGradient(0, fy - H * .05, 0, fy + H * .07); // fog in the valley
+        fog.addColorStop(0, css(hor, 0)); fog.addColorStop(.5, css(hor, .45 - t * .25)); fog.addColorStop(1, css(hor, 0));
+        x.fillStyle = fog; x.fillRect(0, fy - H * .05, W, H * .12);
+      }
+    } },
+    { id: 'window', name: 'Window light', base: 9, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0), wall = wallTone(P);
+      x.drawImage(plasterWall(W, H, wall, N), 0, 0);
+      const sk = -.5 - rnd() * .4, ox = W * (.35 + rnd() * .3), oy = H * (.28 + rnd() * .12), pw = W * (.2 + rnd() * .06), ph = H * .26;
+      const patch = lightPatch(W, H, (c) => {
+        c.setTransform(1, .12, sk, 1, ox, oy);
+        c.fillStyle = '#fff';
+        for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) c.fillRect(i * (pw + W * .02), j * (ph + W * .02), pw, ph); // window panes
+      });
+      x.globalCompositeOperation = 'soft-light'; x.drawImage(patch, 0, 0);
+      x.globalCompositeOperation = 'screen'; x.globalAlpha = .35;
+      x.drawImage(tintCanvas(patch, css(lighten(mix(wall, [255, 214, 160], .5), .3))), 0, 0);
+      x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+    } },
+    { id: 'leaves', name: 'Leaf shadows', base: 8, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0), wall = wallTone(P);
+      x.drawImage(plasterWall(W, H, lighten(wall, .1), N), 0, 0);
+      const g = x.createRadialGradient(W * .8, H * .2, 0, W * .8, H * .2, W);
+      g.addColorStop(0, 'rgba(255,236,200,.3)'); g.addColorStop(1, 'rgba(255,236,200,0)');
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+      const shadow = lightPatch(W, H, (c) => {
+        c.fillStyle = '#000'; c.strokeStyle = '#000'; c.lineWidth = W * .005;
+        for (let b = 0; b < 3; b++) {
+          let px = W * (.6 + rnd() * .45), py = H * 1.03, a = -Math.PI / 2 - .3 - rnd() * .6;
+          for (let s = 0; s < 18 && py > H * .45; s++) {
+            const st = W * (.035 + rnd() * .02), nx = px + Math.cos(a) * st, ny = py + Math.sin(a) * st;
+            c.beginPath(); c.moveTo(px, py); c.lineTo(nx, ny); c.stroke();
+            for (const side of [-1, 1]) {
+              const len = W * (.035 + rnd() * .035);
+              c.save(); c.translate(nx, ny); c.rotate(a + side * (.8 + rnd() * .4));
+              c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(len * .5, -len * .28, len, 0); c.quadraticCurveTo(len * .5, len * .28, 0, 0); c.fill(); c.restore();
+            }
+            px = nx; py = ny; a += (rnd() - .5) * .3;
+          }
+        }
+      });
+      x.globalCompositeOperation = 'multiply'; x.globalAlpha = .5; x.drawImage(tintCanvas(shadow, css(darken(wall, .55))), 0, 0);
+      x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+    } },
+    { id: 'lake', name: 'Still lake', base: 8, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0), hy = Math.round(H * (.6 + rnd() * .06));
+      const sky = skyField(W, H, P, N, { coverage: .4 + rnd() * .15, horizon: hy / H, sun: .3 + rnd() * .4 });
+      x.drawImage(sky, 0, 0);
+      const shore = darken(mix(P.bottom, P.mid, .4), .4);
+      x.beginPath(); x.moveTo(0, hy + 1);
+      for (let px = 0; px <= W + 2; px += W / 300) x.lineTo(px, hy - H * (.004 + .03 * N(px / W * 3, 1.7, 4) ** 2 * 2) - (N(px / W * 80, 2.2, 2) - .5) * H * .006);
+      x.lineTo(W, hy + 1); x.closePath();
+      x.fillStyle = css(mix(shore, lighten(P.top, .5), .35)); x.fill();
+      for (let y = hy; y < H; y += 2) { // reflection, rippling more towards the viewer
+        const k = (y - hy) / (H - hy), src = Math.max(0, hy - (y - hy) * .9 - 2);
+        const off = (N(y / H * 40, 4.4, 3) - .5) * W * .03 * k;
+        x.drawImage(sky, 0, src, W, 2, off, y, W, 2);
+      }
+      const wg = x.createLinearGradient(0, hy, 0, H);
+      wg.addColorStop(0, css(darken(P.top, .1), .15)); wg.addColorStop(1, css(darken(P.top, .45), .55));
+      x.fillStyle = wg; x.fillRect(0, hy, W, H - hy);
+      for (let i = 0; i < 140; i++) {
+        const y = hy + Math.pow(rnd(), 1.5) * (H - hy);
+        x.fillStyle = `rgba(255,255,255,${.04 + rnd() * .1})`;
+        x.fillRect(rnd() * W, y, W * (.03 + rnd() * .2), Math.max(1, W * .0013 * (1 + (y - hy) / (H - hy))));
+      }
+    } },
+    { id: 'lights', name: 'Soft lights', base: 7, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0);
+      const a = darken(P.bottom, .55), b = darken(P.accent, .35), c2 = darken(P.top, .4);
+      x.drawImage(blurLayer(W, H, W * .02, (c) => c.drawImage(paintField(W, H, 8, (u, v) => { const n = N(u * 2.5, v * 2.5, 4), m = N(u * 2 + 9, v * 2, 3); return mix(mix(c2, a, v * .8), b, smooth01((n - .45) * 4) * .6 + m * .2); }), 0, 0)), 0, 0);
+      x.globalCompositeOperation = 'screen';
+      for (const [blur, n, rmin, rmax] of [[W * .006, 16, .05, .1], [W * .002, 26, .015, .05]]) {
+        x.drawImage(blurLayer(W, H, blur, (c) => {
+          for (let i = 0; i < n; i++) {
+            const r = W * (rmin + rnd() * (rmax - rmin)), cx = rnd() * W, cy = H * (.35 + rnd() * .65);
+            const col = lighten(rnd() < .6 ? P.accent : [255, 214, 150], .35), al = .12 + rnd() * .22;
+            const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);
+            g.addColorStop(0, css(col, al * .6)); g.addColorStop(.85, css(col, al)); g.addColorStop(.97, css(lighten(col, .3), al * 1.5)); g.addColorStop(1, css(col, 0));
+            c.fillStyle = g; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill();
+          }
+        }), 0, 0);
+      }
+      x.globalCompositeOperation = 'source-over';
+    } },
+    { id: 'petals', name: 'Falling petals', base: 7, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0);
+      const g1 = lighten(P.mid, .35), g2 = mix(P.bottom, [120, 150, 100], .35), g3 = lighten(P.accent, .3);
+      x.drawImage(blurLayer(W, H, W * .03, (c) => c.drawImage(paintField(W, H, 8, (u, v) => {
+        const n = N(u * 3, v * 3, 4), m = N(u * 4 + 5, v * 4, 3);
+        return mix(mix(g1, g2, smooth01((n - .5) * 3 + v - .45)), g3, smooth01((m - .55) * 5) * .5);
+      }), 0, 0)), 0, 0);
+      const petal = (c, px, py, r, col, al) => {
+        c.save(); c.translate(px, py); c.rotate(rnd() * Math.PI * 2);
+        const g = c.createRadialGradient(-r * .3, -r * .2, 0, 0, 0, r);
+        g.addColorStop(0, css(lighten(col, .45), al)); g.addColorStop(1, css(darken(col, .08), al));
+        c.fillStyle = g; c.beginPath(); c.moveTo(-r, 0); c.bezierCurveTo(-r * .4, -r * .75, r * .7, -r * .55, r, 0); c.bezierCurveTo(r * .5, r * .45, -r * .5, r * .5, -r, 0); c.fill();
+        c.restore();
+      };
+      x.drawImage(blurLayer(W, H, W * .006, (c) => { for (let i = 0; i < 22; i++) petal(c, W * (.2 + rnd() * .85), H * (.4 + rnd() * .62), W * (.02 + rnd() * .02), g3, .7); }), 0, 0);
+      for (let i = 0; i < 9; i++) petal(x, W * (.4 + rnd() * .6), H * (.52 + rnd() * .5), W * (.03 + rnd() * .025), g3, .95);
+    } },
+    { id: 'silk', name: 'Flowing silk', base: 7, draw(x, W, H, P, rnd) {
+      const N = makeNoise((rnd() * 1e6) | 0), base = mix(P.accent, P.mid, .45), f = 2.6 + rnd() * 1.2, ang = .5 + rnd() * .6;
+      x.drawImage(paintField(W, H, 2, (u, v) => {
+        const amp = .25 + .75 * v, w = (N(u * 1.1, v * 1.1, 2) - .5) * .9 + (N(u * 3, v * 3, 2) - .5) * .12; // long soft folds
+        const ph = (u * Math.cos(ang) + v * Math.sin(ang) + w) * Math.PI * f;
+        const shade = .5 + .5 * Math.cos(ph) * amp;
+        const spec = Math.pow(clamp01(Math.cos(ph - .5)), 18) * .35 * amp;
+        return mix(mix(darken(base, .32), lighten(base, .42), Math.pow(shade, 1.3)), [255, 255, 255], spec);
+      }), 0, 0);
+    } },
+    { id: 'dreamy', name: 'Dreamy blur', base: 8, draw(x, W, H, P, rnd, pat, mood) {
+      const own = pat.ref ? refBackground(pat.ref) : null;
+      x.filter = `blur(${Math.round(W * .045)}px) saturate(1.15)`;
+      drawCover(x, own ? own.img : pat.ref ? pat.ref.img : pat.palImg.img, -W * .1, -H * .1, W * 1.2, H * 1.2, .5, .7);
+      x.filter = 'none';
+      if (mood.id !== 'ref') { x.globalCompositeOperation = 'color'; x.fillStyle = css(P.mid, .55); x.fillRect(0, 0, W, H); x.globalCompositeOperation = 'source-over'; }
+      const sx = W * (.2 + rnd() * .6), g = x.createRadialGradient(sx, H * .7, 0, sx, H * .7, W * .5);
+      g.addColorStop(0, css(lighten(P.accent, .6), .3)); g.addColorStop(1, css(P.accent, 0));
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+    } },
+  ];
+
+  // Real photos (e.g. from your Drive folder) turned into extra backgrounds.
+  const PHOTO_LOOKS = [
+    { id: 'softfocus', name: 'Soft focus', draw(x, img, W, H, fit) {
+      x.filter = `blur(${Math.round(W * .012)}px) saturate(1.1) brightness(1.04)`;
+      drawCover(x, img, -W * .03, -H * .03, W * 1.06, H * 1.06, fit.ax, fit.ay);
+      x.filter = 'none';
+      const g = x.createRadialGradient(W * .5, H * .3, 0, W * .5, H * .3, W * .8);
+      g.addColorStop(0, 'rgba(255,248,235,.22)'); g.addColorStop(1, 'rgba(255,248,235,0)');
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+    } },
+    { id: 'golden', name: 'Golden light', draw(x, img, W, H, fit) {
+      x.filter = 'saturate(1.05) sepia(.22) brightness(1.03)';
+      drawCover(x, img, 0, 0, W, H, fit.ax, fit.ay);
+      x.filter = 'none';
+      const g = x.createRadialGradient(W * .85, H * .08, 0, W * .85, H * .08, W * 1.1); // low sun from the corner
+      g.addColorStop(0, 'rgba(255,200,120,.55)'); g.addColorStop(.4, 'rgba(255,170,90,.2)'); g.addColorStop(1, 'rgba(255,150,80,0)');
+      x.globalCompositeOperation = 'screen'; x.fillStyle = g; x.fillRect(0, 0, W, H);
+      x.globalCompositeOperation = 'soft-light'; x.fillStyle = 'rgba(255,170,90,.35)'; x.fillRect(0, 0, W, H);
+      x.globalCompositeOperation = 'source-over';
+    } },
+    { id: 'twilight', name: 'Twilight', draw(x, img, W, H, fit) {
+      x.filter = 'saturate(.85) brightness(.82) contrast(1.05)';
+      drawCover(x, img, 0, 0, W, H, fit.ax, fit.ay);
+      x.filter = 'none';
+      x.globalCompositeOperation = 'soft-light'; x.fillStyle = 'rgba(70,90,170,.6)'; x.fillRect(0, 0, W, H);
+      const g = x.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, 'rgba(40,50,110,.35)'); g.addColorStop(.7, 'rgba(230,140,150,.15)'); g.addColorStop(1, 'rgba(40,40,80,.2)');
+      x.globalCompositeOperation = 'source-over'; x.fillStyle = g; x.fillRect(0, 0, W, H);
+    } },
+  ];
+  function photoLook(pat, im, look, W, H) {
+    const key = `ph-${pat.id}-${im.id}-${look.id}-${W}x${H}`;
+    pat._gen = pat._gen || {};
+    if (pat._gen[key]) return pat._gen[key];
+    const fit = patternFit(im, pat, W, H);
+    let cv = null;
+    const out = { id: key, name: `${im.name} · ${look.name}`, gen: true, photoLook: true, kind: im.id, mood: look.id, base: fit.score - 1.5, inkDark: '#3a332d' };
+    Object.defineProperty(out, 'img', { get() {
+      if (!cv) { cv = document.createElement('canvas'); cv.width = W; cv.height = H; look.draw(cv.getContext('2d'), im.img, W, H, fit); }
+      return cv;
+    } });
+    pat._gen[key] = out;
+    return out;
+  }
+
+  // One generated background (painted only when first used).
+  function genBackground(pat, kind, mood, W, H) {
+    const key = `gen-${pat.id}-${kind.id}-${mood.id}-${W}x${H}`;
+    pat._gen = pat._gen || {};
+    if (pat._gen[key]) return pat._gen[key];
+    const P = shiftPal(patPalette(pat), mood);
+    const [h, s] = toHsl(P.mid);
+    let cv = null;
+    const im = { id: key, name: `${kind.name} · ${mood.name}`, gen: true, kind: kind.id, mood: mood.id, base: kind.base + (mood.id === 'ref' ? 1 : 0), inkDark: toHex(hslToRgb([h, Math.min(.45, s), .2])) };
+    Object.defineProperty(im, 'img', { get() {
+      if (cv) return cv;
+      cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const x = cv.getContext('2d');
+      let seed = [...key].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 2147483647, 7) || 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      kind.draw(x, W, H, P, rnd, pat, mood);
+      const v = x.createRadialGradient(W / 2, H * .45, W * .3, W / 2, H * .5, W * .95); // soft vignette
+      v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.18)');
+      x.fillStyle = v; x.fillRect(0, 0, W, H);
+      return cv;
+    } });
+    pat._gen[key] = im;
+    return im;
+  }
+
+  async function renderPattern({ pat, im, theme, v, text, W, H, logo, brand }) {
+    const pf = PATTERN_FONTS[v.f % PATTERN_FONTS.length];
+    const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
+    await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('400 20px Poppins')]);
+    const words = parseWhisper(text);
+    const opts = emphasisOptions(words);
+    const emph = opts[Math.floor(v.a / 2) % opts.length];
+    const align = v.a % 2 ? (pat.align === 'center' ? 'left' : 'justify') : pat.align;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    const g = patGeom(pat, W, H);
+    const own = !!im.own;
+
+    // 1. photo, softened to the matte look of the reference
+    ctx.fillStyle = '#6f6a66'; ctx.fillRect(0, 0, W, H);
+    if (own) ctx.drawImage(im.img, 0, 0, W, H);
+    else {
+      const painted = theme || im.gen; // generated backgrounds keep their own colours
+      const fit = painted ? { ax: .5, ay: .5 } : patternFit(im, pat, W, H);
+      ctx.filter = painted ? 'none' : tone.filter;
+      drawCover(ctx, im.img, 0, 0, W, H, fit.ax, fit.ay);
+      ctx.filter = 'none';
+      if (!painted) {
+        if (tone.tint) { ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = tone.tint; ctx.fillRect(0, 0, W, H); }
+        ctx.globalCompositeOperation = 'lighten'; ctx.fillStyle = 'rgb(30,30,36)'; ctx.fillRect(0, 0, W, H); // lifted blacks
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+
+    // 1b. keep the whisper off people: use the emptier column if the full width is busy
+    if (!own && !theme && !im.gen) {
+      const sg = sceneGrid(c), h = g.textMaxH * .8;
+      const opts2 = [
+        { x: g.textX, w: g.textW, bias: .8 },
+        { x: W * .07, w: W * .43, bias: 1 },
+        { x: W * .5, w: W * .43, bias: 1 },
+      ].map((o) => ({ ...o, cost: zoneCost(sg, { x: o.x, y: g.textY, w: o.w, h }, W, H) * o.bias }));
+      const best = opts2.reduce((a, b) => (b.cost < a.cost ? b : a));
+      g.textX = best.x; g.textW = best.w;
+    }
+
+    // 2. readable text: light ink with a gentle shade, or dark ink on very bright areas
+    const zone = { x: Math.max(0, g.textX - W * .03), y: Math.max(0, g.header.y - W * .02), w: Math.min(W, g.textW + W * .06), h: 0 };
+    zone.h = Math.min(H - zone.y, g.textY + g.textMaxH * .7 - zone.y);
+    const zl = regionLum(c, zone);
+    let ink = '#ffffff', shadow = true;
+    if (theme) { ink = theme.ink; shadow = relLum(hexRgb(theme.ink)) > .5; } else if (!own && zl > (im.gen && !im.photoLook ? 168 : 200)) { ink = im.inkDark || '#3a332d'; shadow = false; } else if (!own && zl > 130) {
+      const a = Math.min(.5, (zl - 120) / 190), end = zone.y + zone.h + W * .2;
+      const gr = ctx.createLinearGradient(0, 0, 0, end);
+      gr.addColorStop(0, `rgba(16,20,28,${a})`); gr.addColorStop(.6, `rgba(16,20,28,${a * .75})`); gr.addColorStop(1, 'rgba(16,20,28,0)');
+      ctx.fillStyle = gr; ctx.fillRect(0, 0, W, end);
+    }
+    const inkLight = relLum(hexRgb(ink)) > .5;
+
+    // 3. folded-paper texture
+    if (!own) {
+      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = theme || im.gen ? .6 : .75;
+      ctx.drawImage(paperTexture(W, H), 0, 0);
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    }
+
+    // 4. header (cut from the reference, or drawn)
+    if (!own) {
+      if (pat.header) ctx.drawImage(inkLight === pat.headerLight ? pat.header : tintCanvas(pat.header, ink), g.header.x, g.header.y, g.header.w, g.header.h);
+      else drawPatternHeader(ctx, W, g, logo, brand, inkLight ? 'rgba(255,255,255,.92)' : rgba(ink, .85));
+    }
+
+    // 5. whisper, key phrase in bold italic
+    const lh = 1.22;
+    const maxSize = Math.round(Math.min(W * .066, Math.max(W * .044, pat.lineH * W * pat.aspect)));
+    let L = layoutRich(ctx, words, emph, pf, g.textW, g.textMaxH, maxSize, Math.round(W * .032), lh);
+    let tw = g.textW;
+    if (!L.fits) { tw = W - 2 * g.textX; L = layoutRich(ctx, words, emph, pf, tw, g.textMaxH * 1.5, maxSize, Math.round(W * .026), lh); }
+    ctx.fillStyle = ink;
+    if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0012; }
+    drawRich(ctx, L, g.textX, g.textY, tw, align, pf, lh);
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    return toJpeg(c);
+  }
+
+  // Score a photo for the pattern (used to auto-pick photos from a Drive folder).
+  function photoPickScore(im, name, text) {
+    const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+    const ref = state.templates.find((t) => t.on && isPatternRef(t));
+    let s = patternFit(im, ref ? patternOf(ref) : DEFAULT_PATTERN, W, H).score;
+    const tw = new Set((text.toLowerCase().match(/\p{L}{4,}/gu) || []));
+    for (const w of (name || '').toLowerCase().match(/\p{L}{4,}/gu) || []) if (tw.has(w)) s += 1.5;
+    return s;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Design styles (used when no reference is ticked): each is its own look —
+  // typography, accent and header treatment — and is placed on the calmer part of
+  // whatever image it gets. Ideas mix styles × images, never one style on all.
+  // ---------------------------------------------------------------------------
+  const STYLE_FONTS = {
+    cormorant: { family: 'Cormorant Garamond', light: 500, bold: 600, emStyle: 'italic' },
+    lora: { family: 'Lora', light: 400, bold: 500, emStyle: 'italic' },
+    playfair: { family: 'Playfair Display', light: 400, bold: 500, emStyle: 'italic' },
+    jost: { family: 'Jost', light: 300, bold: 600, emStyle: 'normal' },
+    jostItalic: { family: 'Jost', light: 300, bold: 600, emStyle: 'italic' },
+    poppins: { family: 'Poppins', light: 300, bold: 600, emStyle: 'normal' },
+    inter: { family: 'Inter', light: 400, bold: 600, emStyle: 'normal' },
+  };
+
+  // Letter-spaced capitals; returns the width drawn.
+  function spacedCaps(ctx, text, x, y, size, color, { family = 'Inter', weight = 600, spacing = .35, align = 'left', measure = false } = {}) {
+    if (!text.trim()) return 0;
+    size = Math.round(size * 1.2);
+    ctx.font = `${weight} ${size}px "${family}"`;
+    ctx.textBaseline = 'top';
+    const chars = [...text.toUpperCase()], sp = size * spacing;
+    const adv = (ch) => (ch === ' ' ? size * .6 + sp : ctx.measureText(ch).width + sp);
+    const width = chars.reduce((s, ch) => s + adv(ch), -sp);
+    if (measure) return width;
+    let cx = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x;
+    ctx.fillStyle = color;
+    for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, cx, y); cx += adv(ch); }
+    return width;
+  }
+  // Your uploaded logo (only when one is added). Returns its drawn width.
+  function logoAt(ctx, logo, x, y, h, align = 'left') {
+    if (!logo) return 0;
+    const w = h * logo.naturalWidth / logo.naturalHeight;
+    ctx.drawImage(logo, align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y, w, h);
+    return w;
+  }
+  function edgeShade(ctx, W, H, zone, ty, th, alpha, tx, tw) {
+    if (zone === 'left' || zone === 'right') {
+      const end = zone === 'left' ? tx + tw + W * .12 : tx - W * .12;
+      const g = ctx.createLinearGradient(zone === 'left' ? 0 : W, 0, end, 0);
+      g.addColorStop(0, `rgba(14,16,22,${alpha})`); g.addColorStop(.6, `rgba(14,16,22,${alpha * .7})`); g.addColorStop(1, 'rgba(14,16,22,0)');
+      ctx.fillStyle = g;
+      if (zone === 'left') ctx.fillRect(0, 0, end, H); else ctx.fillRect(end, 0, W - end, H);
+      return;
+    }
+    const end = zone === 'top' ? ty + th + H * .14 : ty - H * .14;
+    const g = ctx.createLinearGradient(0, zone === 'top' ? 0 : H, 0, end);
+    g.addColorStop(0, `rgba(14,16,22,${alpha})`); g.addColorStop(.6, `rgba(14,16,22,${alpha * .7})`); g.addColorStop(1, 'rgba(14,16,22,0)');
+    ctx.fillStyle = g;
+    if (zone === 'top') ctx.fillRect(0, 0, W, end); else ctx.fillRect(0, end, W, H - end);
+  }
+
+  const DESIGN_STYLES = [
+    { id: 'serif', name: 'Centred serif', font: 'cormorant', align: 'center', max: .078, lh: 1.12,
+      decorate(ctx, d) {
+        ctx.fillStyle = rgba(d.ink, .75);
+        for (const y of [d.ty - d.W * .045, d.ty + d.th + d.W * .03]) ctx.fillRect(d.tx + d.tw / 2 - d.W * .06, y, d.W * .12, Math.max(2, d.W * .0022));
+      },
+      brand(ctx, d) {
+        const y = d.zone === 'top' ? d.H - d.H * .09 : d.H * .07, size = Math.round(d.W * .021);
+        const lh = d.W * .05;
+        if (d.logo) logoAt(ctx, d.logo, d.W / 2, d.zone === 'top' ? y - lh - d.W * .015 : y, lh, 'center');
+        spacedCaps(ctx, d.brand, d.W / 2, d.logo && d.zone !== 'top' ? y + lh + d.W * .015 : y, size, rgba(d.edgeInk, .9), { family: 'Cormorant Garamond', weight: 600, spacing: .3, align: 'center' });
+      } },
+    { id: 'glass', name: 'Glass card', font: 'lora', align: 'left', max: .054, lh: 1.22, width: .7, noShade: true,
+      decorate(ctx, d) {
+        const pad = d.W * .055, top = d.W * .1;
+        const card = { x: d.tx - pad, y: d.ty - top, w: d.tw + pad * 2, h: d.th + top + pad };
+        ctx.save(); roundRect(ctx, card.x, card.y, card.w, card.h, d.W * .025); ctx.clip();
+        ctx.filter = `blur(${Math.round(d.W * .025)}px)`; ctx.drawImage(d.snapshot, 0, 0); ctx.filter = 'none';
+        const lightCard = d.lum > 110;
+        ctx.fillStyle = lightCard ? 'rgba(255,255,255,.55)' : 'rgba(18,20,26,.42)'; ctx.fillRect(card.x, card.y, card.w, card.h);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = Math.max(1, d.W * .0015);
+        roundRect(ctx, card.x, card.y, card.w, card.h, d.W * .025); ctx.stroke();
+        d.card = card;
+        return { ink: lightCard ? '#2a2622' : '#ffffff', shadow: false };
+      },
+      brand(ctx, d) {
+        const x = d.card.x + d.W * .055, y = d.card.y + d.W * .04, h = d.W * .032;
+        const lw = d.logo ? logoAt(ctx, d.logo, x, y - h * .15, h) + d.W * .015 : 0;
+        spacedCaps(ctx, d.brand, x + lw, y, Math.round(d.W * .017), rgba(d.ink, .7), { weight: 600 });
+      } },
+    { id: 'statement', name: 'Bold statement', font: 'playfair', align: 'left', max: .092, lh: 1.08, width: .82, accentEm: true,
+      brand(ctx, d) {
+        const y = d.zone === 'top' ? d.H - d.H * .08 : d.H * .065, x = d.W * .09, size = Math.round(d.W * .017);
+        ctx.fillStyle = rgba(d.edgeInk, .85); ctx.fillRect(x, y + size * .45, d.W * .05, Math.max(2, d.W * .0025));
+        const lw = d.logo ? logoAt(ctx, d.logo, x + d.W * .07, y - size * .4, size * 1.8) + d.W * .015 : 0;
+        spacedCaps(ctx, d.brand, x + d.W * .07 + lw, y, size, rgba(d.edgeInk, .9), { weight: 600, spacing: .3 });
+      } },
+    { id: 'bar', name: 'Accent bar', font: 'jost', align: 'left', max: .058, lh: 1.2, width: .66, accentEm: true,
+      decorate(ctx, d) { ctx.fillStyle = d.accent; ctx.fillRect(d.tx - d.W * .04, d.ty + d.W * .005, Math.max(3, d.W * .008), d.th - d.W * .01); },
+      brand(ctx, d) {
+        ctx.save(); ctx.translate(d.W - d.W * .055, d.H / 2); ctx.rotate(-Math.PI / 2);
+        ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = d.W * .006;
+        spacedCaps(ctx, d.brand, 0, -d.W * .008, Math.round(d.W * .016), rgba(d.edgeInk, .85), { weight: 500, spacing: .5, align: 'center' });
+        ctx.restore();
+        if (d.logo) logoAt(ctx, d.logo, d.W * .06, d.zone === 'top' ? d.H - d.W * .1 : d.W * .05, d.W * .045);
+      } },
+    { id: 'quote', name: 'Quote mark', font: 'lora', align: 'center', max: .06, lh: 1.25, top: .26,
+      decorate(ctx, d) {
+        const size = d.W * .2;
+        ctx.font = `500 ${size}px "Playfair Display"`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        ctx.fillStyle = rgba(d.accentHex, .7); ctx.fillText('“', d.tx + d.tw / 2, d.ty - size * .62); ctx.textAlign = 'left';
+      },
+      brand(ctx, d) {
+        const y = d.zone === 'top' ? d.H - d.H * .08 : d.H * .065, size = Math.round(d.W * .016);
+        const w = spacedCaps(ctx, d.brand, 0, 0, size, '', { weight: 500, spacing: .45, measure: true });
+        spacedCaps(ctx, d.brand, d.W / 2, y, size, rgba(d.edgeInk, .9), { weight: 500, spacing: .45, align: 'center' });
+        ctx.fillStyle = rgba(d.edgeInk, .6);
+        for (const s of [-1, 1]) ctx.fillRect(d.W / 2 + s * (w / 2 + d.W * .02) - (s < 0 ? d.W * .06 : 0), y + size * .45, d.W * .06, Math.max(1, d.W * .0018));
+        if (d.logo) logoAt(ctx, d.logo, d.W / 2, d.zone === 'top' ? y - d.W * .065 : y + size + d.W * .02, d.W * .045, 'center');
+      } },
+    { id: 'highlight', name: 'Highlighter', font: 'poppins', align: 'left', max: .058, lh: 1.32, width: .74, mark: 'highlight',
+      brand(ctx, d) {
+        const y = d.zone === 'top' ? d.H - d.H * .08 : d.H * .065, x = d.W * .09, size = Math.round(d.W * .017);
+        const lw = d.logo ? logoAt(ctx, d.logo, x, y - size * .4, size * 1.8) + d.W * .015 : 0;
+        spacedCaps(ctx, d.brand, x + lw, y, size, rgba(d.edgeInk, .9), { family: 'Poppins', weight: 600, spacing: .4 });
+      } },
+    { id: 'frame', name: 'Thin frame', font: 'jostItalic', align: 'center', max: .06, lh: 1.22,
+      decorate(ctx, d) {
+        const m = d.W * .045, size = Math.round(d.W * .017);
+        const bw = d.brand.trim() ? spacedCaps(ctx, d.brand, 0, 0, size, '', { weight: 500, spacing: .45, measure: true }) + d.W * .05 : 0;
+        ctx.strokeStyle = rgba(d.edgeInk, .85); ctx.lineWidth = Math.max(2, d.W * .0022);
+        ctx.beginPath();
+        ctx.moveTo(d.W / 2 - bw / 2, m); ctx.lineTo(m, m); ctx.lineTo(m, d.H - m); ctx.lineTo(d.W - m, d.H - m); ctx.lineTo(d.W - m, m); ctx.lineTo(d.W / 2 + bw / 2, m);
+        ctx.stroke();
+        d.frameM = m;
+      },
+      brand(ctx, d) {
+        const size = Math.round(d.W * .017);
+        spacedCaps(ctx, d.brand, d.W / 2, d.frameM - size / 2, size, rgba(d.edgeInk, .95), { weight: 500, spacing: .45, align: 'center' });
+        if (d.logo) logoAt(ctx, d.logo, d.W / 2, d.H - d.frameM - d.W * .075, d.W * .045, 'center');
+      } },
+    { id: 'underline', name: 'Underlined', font: 'inter', align: 'left', max: .05, lh: 1.3, width: .76, mark: 'underline', accentEm: true,
+      brand(ctx, d) {
+        const y = d.zone === 'top' ? d.H - d.H * .08 : d.H * .065, x = d.W * .09, size = Math.round(d.W * .016);
+        const lw = d.logo ? logoAt(ctx, d.logo, x, y - size * .4, size * 1.8) + d.W * .015 : 0;
+        spacedCaps(ctx, d.brand, x + lw, y, size, rgba(d.edgeInk, .9), { weight: 700, spacing: .35 });
+      } },
+  ];
+
+  // Ink that stays readable on a colour.
+  const darkInkFor = (P) => { const [h, s] = toHsl(P.mid); return toHex(hslToRgb([h, Math.min(.35, s), .16])); };
+
+  async function renderStyled({ style, pat, im, v, text, W, H, logo, brand }) {
+    const pf = STYLE_FONTS[style.font];
+    const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
+    await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('600 20px Inter'), document.fonts.load('500 20px Inter'), document.fonts.load('700 20px Inter'), document.fonts.load('600 20px Poppins'), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('600 20px "Cormorant Garamond"')]);
+    const words = parseWhisper(text), opts = emphasisOptions(words);
+    const emph = opts[v.a % opts.length];
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+
+    // 1. background image
+    const painted = !!im.gen;
+    const fit = painted ? { ax: .5, ay: .5 } : patternFit(im, pat, W, H);
+    ctx.filter = painted ? 'none' : tone.filter;
+    drawCover(ctx, im.img, 0, 0, W, H, fit.ax, fit.ay);
+    ctx.filter = 'none';
+    if (!painted && tone.tint) { ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = tone.tint; ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = 'source-over'; }
+
+    // 2. text on the emptiest part — top, bottom, left or right — never on a face
+    const sg = sceneGrid(c);
+    const zones = [
+      { id: 'top', box: { x: W * .06, y: H * .1, w: W * .88, h: H * .38 }, bias: .92 },
+      { id: 'bottom', box: { x: W * .06, y: H * .52, w: W * .88, h: H * .38 }, bias: 1 },
+      { id: 'left', box: { x: W * .05, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
+      { id: 'right', box: { x: W * .51, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
+    ];
+    const zone = style.zone || zones.map((z) => ({ id: z.id, cost: zoneCost(sg, z.box, W, H) * z.bias })).reduce((a, b) => (b.cost < a.cost ? b : a)).id;
+    const side = zone === 'left' || zone === 'right';
+    const tw = side ? W * .4 : W * (style.align === 'center' ? .8 : style.width || .72);
+    const tx = zone === 'left' ? W * .08 : zone === 'right' ? W * .53 : style.align === 'center' ? (W - tw) / 2 : W * .09;
+    const lh = style.lh || 1.2;
+    const maxSize = Math.round(W * style.max * (side ? .8 : 1));
+    let L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .5 : .34), maxSize, Math.round(W * .028), lh);
+    if (!L.fits) L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .62 : .48), maxSize, Math.round(W * .022), lh);
+    const th = L.lines.length * L.size * lh;
+    const ty = side ? Math.max(H * (style.top || .18), (H - th) / 2) : zone === 'top' ? H * (style.top || .18) : H * .85 - th;
+    const lum = regionLum(c, { x: tx, y: ty, w: tw, h: th });
+    const edgeLum = regionLum(c, { x: 0, y: zone === 'top' ? H * .85 : 0, w: W, h: H * .15 });
+    const P = patPalette(pat);
+    let light = lum < 165;
+    if (!style.noShade && light && lum > 105) edgeShade(ctx, W, H, zone, ty, th, Math.min(.55, Math.max(.18, (lum - 95) / 230)), tx, tw);
+    const d = { W, H, tx, ty, tw, th, zone, lum, logo, brand, snapshot: null, ink: light ? '#ffffff' : darkInkFor(P), edgeInk: edgeLum < 170 ? '#ffffff' : darkInkFor(P) };
+    const acc = light ? lighten(P.accent, .35) : darken(P.accent, .4);
+    d.accentHex = toHex(acc); d.accent = d.accentHex;
+    if (style.id === 'glass') { d.snapshot = document.createElement('canvas'); d.snapshot.width = W; d.snapshot.height = H; d.snapshot.getContext('2d').drawImage(c, 0, 0); }
+    const over = style.decorate ? style.decorate(ctx, d) || {} : {};
+    const ink = over.ink || d.ink, shadow = over.shadow !== undefined ? over.shadow : relLum(hexRgb(ink)) > .5;
+    d.ink = ink;
+
+    // 3. whisper (key phrase: accent colour, highlight or underline)
+    const o = {};
+    if (style.accentEm) o.emColor = relLum(hexRgb(ink)) > .5 ? toHex(lighten(P.accent, .45)) : toHex(darken(P.accent, .45));
+    if (style.mark === 'highlight') { o.mark = 'highlight'; o.markColor = toHex(lighten(P.accent, .3)); o.emColor = '#1f1b18'; }
+    if (style.mark === 'underline') { o.mark = 'underline'; o.markColor = o.emColor || d.accent; }
+    ctx.fillStyle = ink;
+    if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0012; }
+    drawRich(ctx, L, tx, ty, tw, style.align, pf, lh, o);
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+
+    // 4. header text + your logo
+    if (style.brand) style.brand(ctx, d);
+    return toJpeg(c);
+  }
+
+  // Built-in Sadguru Whispers pattern, used when no reference is ticked. Its colours
+  // come from your first photo (or a soft sky palette when there are no photos).
+  const defaultPats = new Map();
+  function defaultPattern(images) {
+    const im = images[0] || null, id = `sadguru-${im ? im.id : 'none'}`;
+    if (!defaultPats.has(id)) defaultPats.set(id, { ...DEFAULT_PATTERN, id, ref: null, palImg: im });
+    return defaultPats.get(id);
+  }
+
+  // Every idea follows the pattern (a reference's, or the built-in one) — no layouts.
+  function currentSources(images) {
+    const sources = [];
+    for (const tpl of state.templates.filter((t) => t.on && !isPatternRef(t))) for (const im of images.length ? images : [null]) sources.push({ kind: 'tpl', tpl, im });
+    const patRefs = state.templates.filter((t) => t.on && isPatternRef(t));
+    const pats = patRefs.length ? patRefs.map(patternOf) : [defaultPattern(images)];
+    const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+    if (!patRefs.length) { // no reference: different design styles × different images
+      const pat = pats[0], ims = [];
+      for (const im of images) { ims.push(im); for (const look of PHOTO_LOOKS) ims.push(photoLook(pat, im, look, W, H)); }
+      for (const kind of BG_KINDS) {
+        if (kind.id === 'dreamy' && !pat.palImg) continue;
+        for (const mood of BG_MOODS) ims.push(genBackground(pat, kind, mood, W, H));
+      }
+      for (const style of DESIGN_STYLES) for (const im of ims) sources.push({ kind: 'pattern', style, pat, im, extra: images.length > 0 && im.gen && !im.photoLook });
+      return sources;
+    }
+    for (const pat of pats) {
+      // your photos (e.g. from a Drive folder), plus soft-focus / golden / twilight looks of them
+      for (const im of images) {
+        sources.push({ kind: 'pattern', pat, im });
+        for (const look of PHOTO_LOOKS) sources.push({ kind: 'pattern', pat, im: photoLook(pat, im, look, W, H) });
+      }
+      const own = pat.ref && refBackground(pat.ref); // the reference's own photo, old quote removed
+      if (own && !images.length) sources.push({ kind: 'pattern', pat, im: own });
+      // realistic backgrounds painted in the pattern's colours
+      for (const kind of BG_KINDS) {
+        if (kind.id === 'dreamy' && !pat.ref && !pat.palImg) continue;
+        for (const mood of BG_MOODS) sources.push({ kind: 'pattern', pat, im: genBackground(pat, kind, mood, W, H), extra: images.length > 0 });
+      }
+    }
+    return sources;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ranking: which layouts suit this photo + whisper best.
+  // ---------------------------------------------------------------------------
+  const BATCH = 10; // layouts shown per photo on each click
+  // base = general quality, cat = kind of design (for variety), plus what each layout likes.
+  const LAYOUT_META = {
+    'text-left': { base: 9, cat: 'fade', subject: 'right' },
+    'text-right': { base: 7, cat: 'fade', subject: 'left' },
+    'text-top': { base: 5, cat: 'fade', subject: 'bottom' },
+    'text-bottom': { base: 7, cat: 'dark' },
+    center: { base: 6, cat: 'dark' },
+    split: { base: 7, cat: 'panel', text: 'big' },
+    framed: { base: 7, cat: 'panel', likes: 'landscape' },
+    circle: { base: 9, cat: 'shape' },
+    arch: { base: 8, cat: 'shape', likes: 'portrait', text: 'narrow' },
+    polaroid: { base: 8, cat: 'shape' },
+    'inset-frame': { base: 7, cat: 'dark' },
+    diagonal: { base: 6, cat: 'panel', text: 'narrow' },
+    'quote-mark': { base: 8, cat: 'graphic', text: 'big' },
+    editorial: { base: 8, cat: 'panel', likes: 'landscape' },
+    frosted: { base: 7, cat: 'overlay' },
+    duotone: { base: 6, cat: 'dark' },
+    'card-on-photo': { base: 8, cat: 'overlay' },
+    mandala: { base: 9, cat: 'graphic' },
+    lotus: { base: 8, cat: 'graphic', likes: 'landscape' },
+    sunburst: { base: 7, cat: 'graphic' },
+    ornate: { base: 8, cat: 'graphic' },
+    hexagon: { base: 6, cat: 'shape', text: 'narrow' },
+    waves: { base: 7, cat: 'panel', likes: 'landscape' },
+    'offset-block': { base: 7, cat: 'shape', text: 'narrow' },
+    blob: { base: 7, cat: 'shape' },
+    glow: { base: 8, cat: 'night' },
+    stripes: { base: 6, cat: 'graphic' },
+    diya: { base: 9, cat: 'night' },
+    'dotted-arch': { base: 8, cat: 'shape', likes: 'portrait' },
+    triptych: { base: 7, cat: 'panel', likes: 'landscape' },
+    'circle-side': { base: 8, cat: 'shape' },
+    'window-grid': { base: 7, cat: 'overlay' },
+    'tilted-stack': { base: 7, cat: 'shape' },
+    spotlight: { base: 8, cat: 'night' },
+    'film-strip': { base: 7, cat: 'graphic', likes: 'landscape' },
+  };
+
+  // Photo facts (cached): brightness, shape, and where the subject sits.
+  function photoFacts(im) {
+    if (im.facts) return im.facts;
+    const img = im.img;
+    const { d, GW, GH, N, edge } = makeGrid(img, 48);
+    let lum = 0, ex = 0, ey = 0, es = 0;
+    for (let i = 0; i < N; i++) {
+      lum += .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2];
+      const e = edge[i]; ex += e * (i % GW); ey += e * ((i / GW) | 0); es += e;
+    }
+    im.facts = {
+      plain: !!img._plain,
+      lum: lum / N,
+      aspect: (img.naturalWidth || img.width) / (img.naturalHeight || img.height),
+      cx: es ? ex / es / (GW - 1) : .5,
+      cy: es ? ey / es / (GH - 1) : .5,
+    };
+    return im.facts;
+  }
+
+  function sourceScore(src, textLen) {
+    if (src.kind === 'tpl') return { score: 13, cat: `tpl-${src.tpl.id}` }; // your own templates come first
+    if (src.kind === 'pattern' && src.style) { // vary style, image and colour mood
+      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const im = src.im, imgKey = im.gen ? im.kind : im.id;
+      const score = im.gen ? (im.photoLook ? im.base + 2 : im.base - (src.extra ? 5 : 0)) : patternFit(im, src.pat, W, H).score + 4;
+      return { score, cat: im.gen && !im.photoLook ? im.mood : 'photo', lid: src.style.id, theme: imgKey };
+    }
+    if (src.kind === 'pattern') {
+      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      if (src.im.gen) return { score: src.im.photoLook ? src.im.base + 2 : src.im.base - (src.extra ? 5 : 0), cat: `pattern-${src.pat.id}`, lid: src.im.kind, theme: src.im.mood }; // vary scene/photo, colour mood and reference
+      const score = src.im.own ? 14 : src.theme ? 4 + src.theme.base * .5 : patternFit(src.im, src.pat, W, H).score + 4; // your photos lead
+      return { score, cat: 'pattern', lid: src.im.id, theme: src.pat.id };
+    }
+    if (src.kind === 'text') return { score: src.tl.base + (src.theme ? src.theme.base - 7 : 0), cat: src.tl.cat, theme: src.theme && src.theme.id, lid: src.tl.id };
+    const m = LAYOUT_META[src.layout.id] || { base: 6, cat: 'other' };
+    let score = m.base;
+    const f = photoFacts(src.im);
+    if (f.plain) { // no photo: decorative designs work better than photo-based ones
+      score += { graphic: 2, panel: 1, night: 2, fade: -3, overlay: -2, dark: -2, shape: -2 }[m.cat] || 0;
+    } else {
+      if (m.subject === 'right') score += f.cx > .6 ? 3 : f.cx > .4 ? -4 : -6;
+      if (m.subject === 'left') score += f.cx < .4 ? 3 : f.cx < .6 ? -4 : -6;
+      if (m.subject === 'bottom') score += f.cy > .62 ? 2 : -4;
+      if (m.likes === 'portrait') score += f.aspect < .9 ? 2 : f.aspect > 1.2 ? -1 : 0;
+      if (m.likes === 'landscape') score += f.aspect > 1.2 ? 2 : f.aspect < .9 ? -1 : 0;
+      if (m.cat === 'dark' || m.cat === 'night') score += f.lum < 100 ? 2 : f.lum > 185 ? -1 : 0;
+    }
+    if (m.text === 'narrow') score += textLen > 110 ? -3 : textLen < 60 ? 1 : 0;
+    if (m.text === 'big') score += textLen > 110 ? 2 : 0;
+    return { score, cat: m.cat };
+  }
+
+  // Order sources best-first per photo, keeping a good mix of design kinds.
+  function rankSources(sources, text) {
+    const groups = new Map();
+    for (const s of sources) {
+      const key = s.kind === 'pattern' ? 'pattern' : s.kind === 'text' || (s.kind === 'layout' && s.im.img._plain) ? 'none' : (s.im ? s.im.id : 'none');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ s, ...sourceScore(s, text.length) });
+    }
+    const out = [];
+    for (const [key, list] of groups) {
+      const used = {}, usedTh = {}, usedL = {}, ranked = [];
+      const adj = (x) => x.score - 2.5 * (used[x.cat] || 0) - (x.theme ? 3.5 * (usedTh[x.theme] || 0) : 0) - (x.lid ? 5 * (usedL[x.lid] || 0) : 0);
+      while (list.length) {
+        let bi = 0;
+        for (let i = 1; i < list.length; i++) if (adj(list[i]) > adj(list[bi])) bi = i;
+        const pick = list.splice(bi, 1)[0];
+        used[pick.cat] = (used[pick.cat] || 0) + 1;
+        if (pick.theme) usedTh[pick.theme] = (usedTh[pick.theme] || 0) + 1;
+        if (pick.lid) usedL[pick.lid] = (usedL[pick.lid] || 0) + 1;
+        ranked.push(pick.s);
+      }
+      out.push({ key, ranked });
+    }
+    return out;
+  }
+  const srcId = (src) => (src.kind === 'pattern' ? (src.style ? `sty@${src.style.id}` : `pat@${src.pat.id}`) : src.kind === 'tpl' ? src.tpl.id : src.kind === 'text' ? `${src.tl.id}@${src.tpl ? src.tpl.id : src.theme ? src.theme.id : src.im.id}` : src.layout.id + (src.theme ? `@${src.theme.id}` : ''));
+  const sourceKey = (src, text) => [text, src.kind, srcId(src), src.im ? src.im.id : '-'].join('|');
+
+  function makeJob(src, v, text) {
+    const brand = $('#brandText').value, logo = state.logo;
+    const base = slug(text.split(/\s+/).slice(0, 5).join(' '));
+    const tag = `${v.a}${v.c}${v.f}`;
+    if (src.kind === 'pattern' && src.style) {
+      const pf = STYLE_FONTS[src.style.font];
+      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      return {
+        src, text, font: { weight: pf.light, family: pf.family },
+        run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand }),
+        name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
+        label: { layout: src.style.name, style: `${src.im.name}${src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
+      };
+    }
+    if (src.kind === 'pattern') {
+      const pf = PATTERN_FONTS[v.f % PATTERN_FONTS.length];
+      let [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      if (src.im.own) { W = 1080; H = Math.round(1080 * src.pat.aspect); } // keeps the reference's own layout
+      return {
+        src, text, font: { weight: pf.light, family: pf.family },
+        run: () => renderPattern({ pat: src.pat, im: src.im, theme: src.theme, v, text, W, H, logo, brand }),
+        name: `${base}_${slug(src.pat.name)}_${tag}_${slug(src.im.name)}`,
+        label: { layout: `${src.pat.name} pattern`, style: `${src.im.name} · ${pf.family}${src.theme || src.im.own || src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
+      };
+    }
+    if (src.kind === 'text') {
+      const style = src.tpl ? tplView(src.tpl, v).style : src.theme ? themeTextStyle(src.theme, v) : layoutStyle(src.im, v);
+      const [W, H] = src.tpl ? Object.values(templateSize(src.tpl)) : $('#sizeSelect').value.split('x').map(Number);
+      return {
+        src, text, font: style,
+        run: () => renderTextLayout({ tl: src.tl, tpl: src.tpl, im: src.im, style, text, brand, logo, W, H }),
+        name: `${base}_${src.tl.id}${src.tpl ? `_${slug(src.tpl.name)}` : src.theme ? `_${src.theme.id}` : ''}_${tag}`,
+        label: { layout: src.tpl ? `${src.tl.name} · ${src.tpl.name}` : src.theme ? `${src.tl.name} · ${src.theme.name}` : src.tl.name, style: style.family },
+      };
+    }
+    if (src.kind === 'tpl') {
+      const { arr, style } = tplView(src.tpl, v);
+      const im = arr.photo ? src.im : null;
+      return {
+        src, text, font: style,
+        run: () => toJpeg(renderTemplateCanvas({ tpl: src.tpl, v, img: im && im.img, text, brand, logo, skipPhoto: !im })),
+        name: `${base}_${slug(src.tpl.name)}_${tag}${im ? `_${slug(im.name)}` : ''}`,
+        label: { layout: src.tpl.name, style: style.name },
+      };
+    }
+    const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+    const style = src.theme ? themeStyle(src.theme, v) : layoutStyle(src.im, v);
+    return {
+      src, text, font: style,
+      run: () => render({ img: src.im.img, layout: src.layout, style, text, brand, logo, W, H }),
+      name: `${base}_${src.layout.id}${src.theme ? `_${slug(src.theme.name)}` : ''}_${tag}_${slug(src.im.name)}`,
+      label: { layout: src.layout.name, style: style.name },
+    };
+  }
+
+  function nextIdea(src, text, offset = 0) {
+    let dims, id, arrs = null;
+    if (src.kind === 'pattern' && src.style) {
+      dims = [emphasisOptions(parseWhisper(text)).length, src.im.gen ? 1 : PATTERN_TONES.length, 1];
+      id = srcId(src);
+    } else if (src.kind === 'pattern') {
+      dims = [emphasisOptions(parseWhisper(text)).length * 2, src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length, PATTERN_FONTS.length];
+      id = srcId(src);
+    } else if (src.kind === 'text') {
+      const p = src.tpl ? src.tpl.palette : src.theme ? { colors: [0, 1], fonts: src.theme.fonts } : photoPalette(src.im);
+      dims = [1, p.colors.length, p.fonts.length];
+      id = srcId(src);
+    } else if (src.kind === 'tpl') {
+      arrs = tplArrangements(src.tpl);
+      dims = [arrs.length, src.tpl.palette.colors.length, src.tpl.palette.fonts.length];
+      id = src.tpl.id;
+    } else {
+      const p = src.theme ? src.theme.palette : photoPalette(src.im);
+      dims = [1, p.colors.length, p.fonts.length];
+      id = src.layout.id + (src.theme ? `@${src.theme.id}` : '');
+    }
+    const order = variantOrder(dims, id + (src.im ? src.im.id : ''));
+    const k = order.length ? offset % order.length : 0; // different ideas start from different looks
+    for (const [a, c, f] of [...order.slice(k), ...order.slice(0, k)]) {
+      let arrKey = a, imKey = '-';
+      if (src.kind === 'text') { /* no photo */ } else if (src.kind === 'layout' || src.kind === 'pattern') imKey = src.im.id;
+      else if (arrs[a].photo && src.im) imKey = src.im.id;
+      else if (arrs[a].photo) arrKey = JSON.stringify(arrs[a].text); // no photo: ideas differ only by text box
+      const key = [text, src.kind, id, imKey, arrKey, c, f].join('|');
+      if (state.used.has(key)) continue;
+      state.used.add(key);
+      return makeJob(src, { a, c, f }, text);
+    }
+    return null;
+  }
+
+  async function runJob(job) {
+    await document.fonts.load(`${job.font.weight} 40px "${job.font.family}"`);
+    const blob = await job.run();
+    return { id: ++state.seq, blob, url: URL.createObjectURL(blob), status: 'pending', name: job.name, label: job.label, src: job.src, text: job.text };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Generate (Start and "More ideas" both take the next new idea per source)
+  // ---------------------------------------------------------------------------
+  let busyGen = false;
+  // First click: the 10 best layouts per photo. "More ideas": the next best
+  // layouts not shown yet; once all are shown, fresh variations of the best ones.
+  async function start() {
+    if (busyGen) return;
+    if ($('#driveLinks').value.trim()) { // links typed but not added yet → add them first
+      const before = $('#driveLinks').value;
+      await addDrive();
+      if ($('#driveLinks').value.trim() === before.trim() && !state.images.some((i) => !i.loading)) return; // nothing could be added; the error is shown
+    }
+    const text = $('#whisper').value.trim();
+    const images = state.images.filter((i) => !i.loading);
+    if (!text) return setStatus('Please write the whisper first.', true);
+
+    const groups = rankSources(currentSources(images), text);
+    const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));
+    const jobs = [];
+    let mode = 'new';
+    for (const g of groups) {
+      const unseen = g.ranked.filter((s) => !state.shown.has(sourceKey(s, text)));
+      const take = unseen.slice(0, BATCH);
+      let got = 0;
+      for (const s of take) {
+        const job = nextIdea(s, text, g.key === 'pattern' ? state.ideaSeq++ : 0);
+        state.shown.add(sourceKey(s, text));
+        if (job) { jobs.push(job); got++; }
+      }
+      if (g.key === 'pattern' && take.length) { // only a few photos: more looks of the best ones
+        for (let i = 0, tries = 0; got < BATCH && tries < BATCH * 6; i++, tries++) {
+          const job = nextIdea(take[i % take.length], text, state.ideaSeq++);
+          if (job) { jobs.push(job); got++; }
+        }
+      }
+    }
+    if (!jobs.length) { // every layout shown already → variations, 10 at a time, best layouts first
+      mode = 'variations';
+      for (const g of groups) {
+        const ck = `${text}|${g.key}`;
+        let cur = state.varCursor.get(ck) || 0, got = 0, tries = 0;
+        while (got < BATCH && tries < g.ranked.length) {
+          const job = nextIdea(g.ranked[cur % g.ranked.length], text, state.ideaSeq++);
+          cur++; tries++;
+          if (job) { jobs.push(job); got++; }
+        }
+        state.varCursor.set(ck, cur);
+      }
+    }
+    if (!jobs.length) return setStatus('No more new ideas for this whisper — add images/templates or change the whisper.', true);
+
+    busyGen = true;
+    $('#startBtn').disabled = true;
+    $('#moreIdeas').disabled = true;
+    await document.fonts.load('500 20px Inter');
+    let inserted = 0, pending = [];
+    const flush = () => { state.results.splice(inserted, 0, ...pending); inserted += pending.length; pending = []; renderResults(); };
+    for (const [n, job] of jobs.entries()) {
+      pending.push(await runJob(job));
+      setStatus(`Generating ${n + 1} / ${jobs.length}…`);
+      if (pending.length === 4) { flush(); await new Promise((r) => setTimeout(r)); }
+    }
+    flush();
+    const left = groups.reduce((a, g) => a + g.ranked.filter((s) => !state.shown.has(sourceKey(s, text))).length, 0);
+    updateMoreLabel(left);
+    setStatus(mode === 'new'
+      ? (firstBatch ? `Showing the ${jobs.length} best-matching design${jobs.length > 1 ? 's' : ''}.` : `Added ${jobs.length} more design${jobs.length > 1 ? 's' : ''}.`) + (left ? ` Press "More ideas" for ${left} more design${left > 1 ? 's' : ''}.` : ' Press "More ideas" for fresh variations.')
+      : `Created ${jobs.length} new variation${jobs.length > 1 ? 's' : ''} of the best layouts.`);
+    busyGen = false;
+    $('#startBtn').disabled = false;
+    $('#moreIdeas').disabled = false;
+  }
+  function updateMoreLabel(left) {
+    const span = $('#moreIdeas span');
+    if (span) span.textContent = left ? `More ideas (${left})` : 'More ideas';
+  }
+  $('#whisper').addEventListener('input', () => updateMoreLabel(0));
+  $('#startBtn').onclick = start;
+  $('#moreIdeas').onclick = start;
+
+  async function tryAnother(r, btn) {
+    if (!r.src) return;
+    const job = nextIdea(r.src, r.text);
+    if (!job) return setStatus('No more new ideas for this one.', true);
+    btn.disabled = true;
+    btn.classList.add('loading');
+    const nr = await runJob(job);
+    const idx = state.results.indexOf(r);
+    if (r.status === 'approved') state.results.splice(idx + 1, 0, nr);
+    else { state.results.splice(idx, 1, nr); URL.revokeObjectURL(r.url); }
+    renderResults();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Results & approval
+  // ---------------------------------------------------------------------------
+  function setResultStatus(r, status) {
+    r.status = r.status === status && status === 'approved' ? 'pending' : status;
+    renderResults();
+    renderApproved();
+  }
+
+  function renderResults() {
+    const grid = $('#results');
+    const visible = state.results.filter((r) => r.status !== 'rejected');
+    $('#resultCount').textContent = visible.length;
+    if (!visible.length) {
+      grid.replaceChildren(el('p', { className: 'empty', innerHTML: 'Write a whisper and press <b>Generate ideas</b>.' }));
+      return;
+    }
+    grid.replaceChildren(...visible.map((r) => {
+      const img = el('img', { src: r.url, loading: 'lazy', alt: r.name });
+      img.onclick = () => openLightbox(r);
+      const isOk = r.status === 'approved';
+      const approve = isOk
+        ? iconBtn('btn success small approve', 'check', 'Approved', 'Click to un-approve')
+        : iconBtn('btn primary small approve', 'check', 'Approve');
+      approve.onclick = () => setResultStatus(r, 'approved');
+      const reject = iconBtn('btn danger-subtle small icon', 'x', '', 'Reject');
+      reject.onclick = () => setResultStatus(r, 'rejected');
+      const another = iconBtn('btn secondary small', 'refresh', 'Another', 'Replace with a different idea');
+      another.onclick = () => tryAnother(r, another);
+      const meta = el('div', { className: 'meta' });
+      meta.append(el('b', { textContent: r.label.layout }), document.createTextNode(r.label.style));
+      const kids = [img, meta, el('div', { className: 'card-actions' }, [reject, another, approve])];
+      if (isOk) { const badge = el('span', { className: 'badge' }); badge.innerHTML = `${ic('check')}Approved`; kids.unshift(badge); }
+      return el('div', { className: `card ${isOk ? 'approved-card' : ''}` }, kids);
+    }));
+  }
+
+  function renderApproved() {
+    const list = $('#approvedList');
+    const approved = state.results.filter((r) => r.status === 'approved');
+    $('#approvedCount').textContent = approved.length;
+    $('#downloadZip').disabled = !approved.length;
+    if (!approved.length) { list.replaceChildren(el('p', { className: 'empty', textContent: 'Approved images will appear here.' })); return; }
+    list.replaceChildren(...approved.map((r) => {
+      const rm = iconBtn('icon-btn', 'x', '', 'Remove from approved');
+      rm.onclick = () => setResultStatus(r, 'pending');
+      const img = el('img', { src: r.url });
+      img.onclick = () => openLightbox(r);
+      return el('div', { className: 'mini' }, [img, rm]);
+    }));
+  }
+
+  $('#approveAll').onclick = () => {
+    state.results.forEach((r) => { if (r.status === 'pending') r.status = 'approved'; });
+    renderResults(); renderApproved();
+  };
+  $('#clearResults').onclick = () => {
+    if (!confirm('Remove all combinations that are not approved?')) return;
+    state.results.forEach((r) => { if (r.status !== 'approved') URL.revokeObjectURL(r.url); });
+    state.results = state.results.filter((r) => r.status === 'approved');
+    renderResults();
+  };
+  $('#clearApproved').onclick = () => {
+    state.results.forEach((r) => { if (r.status === 'approved') r.status = 'pending'; });
+    renderResults(); renderApproved();
+  };
+
+  // ---------------------------------------------------------------------------
+  // Lightbox
+  // ---------------------------------------------------------------------------
+  const lb = $('#lightbox');
+  let lbItem = null;
+  function openLightbox(r) { lbItem = r; lb.querySelector('img').src = r.url; lb.hidden = false; }
+  lb.onclick = (e) => {
+    const act = e.target.dataset.lb;
+    if (act && lbItem) {
+      lbItem.status = act === 'approve' ? 'approved' : 'rejected';
+      renderResults(); renderApproved();
+    }
+    lb.hidden = true;
+  };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') lb.hidden = true; });
+
+  // ---------------------------------------------------------------------------
+  // ZIP download
+  // ---------------------------------------------------------------------------
+  $('#downloadZip').onclick = async () => {
+    const approved = state.results.filter((r) => r.status === 'approved');
+    if (!approved.length) return;
+    if (typeof JSZip === 'undefined') return setStatus('ZIP library failed to load (check internet connection).', true);
+    const zip = new JSZip();
+    const used = new Set();
+    approved.forEach((r, i) => {
+      let name = `${String(i + 1).padStart(2, '0')}_${r.name}.jpg`;
+      while (used.has(name)) name = name.replace('.jpg', '_1.jpg');
+      used.add(name);
+      zip.file(name, r.blob);
+    });
+    setStatus('Building ZIP…');
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = el('a', { href: URL.createObjectURL(blob), download: `sadguru-whispers-${new Date().toISOString().slice(0, 10)}.zip` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setStatus(`Downloaded ${approved.length} image(s).`);
+  };
+})();
