@@ -162,6 +162,7 @@
 
   <div id="tplEditor" class="modal" hidden>
     <div class="modal-box" role="dialog" aria-label="Template editor">
+      <button type="button" class="modal-close icon-btn" id="tplClose" aria-label="Close template editor" title="Close" onclick="document.getElementById('tplEditor').hidden=true">×</button>
       <div class="stage-wrap">
         <div id="stage" class="stage">
           <canvas id="stageCanvas"></canvas>
@@ -173,7 +174,7 @@
       <div class="editor-side">
         <div class="editor-head">
           <h3>Template settings</h3>
-          <p>Review the automatic placement and adjust if needed.</p>
+          <p>Review and adjust placement.</p>
         </div>
 
         <label class="field">Name <input type="text" id="tplName" /></label>

@@ -1704,7 +1704,7 @@
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
-  const state = { images: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0 };
+  const state = { images: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0, usedBg: new Map() };
   const $ = (s) => document.querySelector(s);
   const el = (tag, props = {}, children = []) => {
     const n = Object.assign(document.createElement(tag), props);
@@ -1784,7 +1784,8 @@
     });
   }
 
-  async function addFiles(files) {
+  async function addFiles(fileList) {
+    const files = [...fileList]; // copy now: the input is cleared right after this call
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
       const src = URL.createObjectURL(f);
@@ -1922,7 +1923,7 @@
   // ---------------------------------------------------------------------------
   // Custom templates – saved in the browser (IndexedDB) so they persist.
   // ---------------------------------------------------------------------------
-  const TPL_FIELDS = ['id', 'name', 'blob', 'text', 'photo', 'photoBehind', 'feather', 'clear', 'photoBg', 'marks', 'ink', 'textAlign', 'lineH', 'align', 'valign', 'alts', 'palette', 'erase', 'brand', 'on', 'created'];
+  const TPL_FIELDS = ['id', 'name', 'blob', 'text', 'textManual', 'photo', 'photoBehind', 'feather', 'clear', 'photoBg', 'marks', 'ink', 'textAlign', 'lineH', 'align', 'valign', 'alts', 'palette', 'erase', 'brand', 'on', 'created'];
   const store = {
     db: null,
     async open() {
@@ -1987,8 +1988,10 @@
         store.del(t.id).catch(() => {});
       };
       const pic = [el('img', { src: t.src }), cb];
-      if (isPatternRef(t)) pic.push(el('span', { className: 'pat-badge', textContent: 'Pattern' }));
-      return el('div', { className: 'tpl-item', title: isPatternRef(t) ? `${t.name} — every idea follows this pattern` : t.name }, [
+      const badge = t.aiState === 'reading' ? 'AI reading…' : t.aiState === 'done' ? 'AI style' : 'Pattern';
+      const tip = t.aiState === 'done' ? `${t.name} — AI designer: ${t.family.summary}\nIdeas: ${t.family.variations.map((x) => x.name).join(', ')}` : t.aiState === 'reading' ? `${t.name} — AI is reading this design…` : t.aiState === 'failed' ? `${t.name} — AI could not read it (${t.aiError}); using the built-in pattern` : `${t.name} — every idea follows this pattern`;
+      if (isPatternRef(t)) pic.push(el('span', { className: 'pat-badge', textContent: badge }));
+      return el('div', { className: 'tpl-item', title: isPatternRef(t) ? tip : t.name }, [
         el('label', {}, pic),
         el('div', { className: 'tpl-name', textContent: t.name }),
         el('div', { className: 'tpl-btns' }, [edit, del]),
@@ -2041,6 +2044,7 @@
         };
         Object.assign(tpl, analyzeTemplate(getClean(tpl), { withPhoto: true, oldText: unionBox(tpl.erase), ink: tpl.ink, textAlign: tpl.textAlign }));
         state.templates.push(tpl);
+        startStyleAnalysis(tpl); // AI reads the design in the background
         saveTpl(tpl);
         renderTplList();
         added++;
@@ -2160,12 +2164,12 @@
   edEl.stage.addEventListener('pointerup', endDrag);
   edEl.stage.addEventListener('pointercancel', endDrag);
 
-  edEl.align.onchange = () => { ed.draft.align = edEl.align.value; updateEditor(); };
-  edEl.valign.onchange = () => { ed.draft.valign = edEl.valign.value; updateEditor(); };
+  edEl.align.onchange = () => { ed.draft.align = edEl.align.value; ed.draft.textManual = true; updateEditor(); };
+  edEl.valign.onchange = () => { ed.draft.valign = edEl.valign.value; ed.draft.textManual = true; updateEditor(); };
   function redetect(withPhoto) {
     const d = ed.draft;
     const f = analyzeTemplate(getClean(d), { withPhoto, oldText: unionBox(d.erase), ink: d.ink, textAlign: d.textAlign });
-    Object.assign(d, f, { text: f.text, photo: f.photo });
+    Object.assign(d, f, { text: f.text, photo: f.photo, textManual: false });
     syncEditorFields();
     updateEditor();
   }
@@ -2631,6 +2635,26 @@
     return e / n + (sk / n) * 120 + sd * .12;
   }
 
+  function findClearTextBox(sg, W, H, preferred = null) {
+    const candidates = [];
+    const add = (b, bias = 0) => candidates.push({ x: b.x * W, y: b.y * H, w: b.w * W, h: b.h * H, bias });
+    if (preferred) add({ x: preferred.x / W, y: preferred.y / H, w: preferred.w / W, h: preferred.h / H }, -18);
+    for (const b of [
+      { x: .055, y: .12, w: .42, h: .28 }, { x: .525, y: .12, w: .42, h: .28 },
+      { x: .055, y: .38, w: .42, h: .48 }, { x: .525, y: .38, w: .42, h: .48 },
+      { x: .08, y: .08, w: .84, h: .30 }, { x: .08, y: .58, w: .84, h: .32 },
+      { x: .12, y: .28, w: .76, h: .44 }, { x: .06, y: .20, w: .88, h: .60 }
+    ]) add(b);
+    let best = null;
+    for (const c of candidates) {
+      let cost = zoneCost(sg, c, W, H) + c.bias;
+      if (c.y < H * .16) cost += 18;
+      cost += Math.abs(c.w / c.h - 1.55) * 1.5;
+      if (!best || cost < best.cost) best = { cost, box: { x: c.x, y: c.y, w: c.w, h: c.h } };
+    }
+    return best ? best.box : preferred;
+  }
+
   // Cut the header (logo + title) out of the reference: keep only the fine detail
   // that stands out from the smoothed background, so it can sit on any photo.
   function extractHeader(img) {
@@ -2910,7 +2934,7 @@
     return out;
   }
 
-  const richFont = (pf, em, size) => (em ? `${pf.emStyle || 'italic'} ${pf.bold} ${size}px "${pf.family}"` : `${pf.light} ${size}px "${pf.family}"`);
+  const richFont = (pf, em, size) => (em ? `${pf.emStyle || 'italic'} ${pf.bold} ${size}px "${pf.emFamily || pf.family}"` : `${pf.style ? `${pf.style} ` : ''}${pf.light} ${size}px "${pf.family}"`);
   function layoutRich(ctx, words, emph, pf, maxW, maxH, maxSize, minSize, lh) {
     let res = null;
     for (let size = maxSize; size >= minSize; size--) {
@@ -2941,6 +2965,7 @@
       if (align === 'justify' && !ln.last && gaps > 0) { const j = (w - tw) / gaps; if (j < L.sp * 2.2) sp = j; }
       let cx = x;
       if (align === 'center') cx = x + (w - tw - gaps * sp) / 2;
+      else if (align === 'right') cx = x + w - tw - gaps * sp;
       const ink = ctx.fillStyle;
       ln.words.forEach((wd, wi) => {
         const yy = y + li * L.size * lh, join = wd.em && ln.words[wi + 1] && ln.words[wi + 1].em ? sp : 0;
@@ -3385,7 +3410,8 @@
     const words = parseWhisper(text);
     const opts = emphasisOptions(words);
     const emph = opts[Math.floor(v.a / 2) % opts.length];
-    const align = v.a % 2 ? (pat.align === 'center' ? 'left' : 'justify') : pat.align;
+    let align = v.a % 2 ? (pat.align === 'center' ? 'left' : 'justify') : pat.align;
+    if (typeof v.align === 'string') align = v.align;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d');
     const g = patGeom(pat, W, H);
@@ -3455,6 +3481,387 @@
     if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0012; }
     drawRich(ctx, L, g.textX, g.textY, tw, align, pf, lh);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    return toJpeg(c);
+  }
+
+  // ---------------------------------------------------------------------------
+  // AI style matching: Claude reads the reference (server.js → design-spec.js) and
+  // returns its design as a spec — photo area & filters, overlays, shapes, whisper
+  // box & typography, header, labels. renderSpec() re-draws that design on any photo.
+  // ---------------------------------------------------------------------------
+  async function analyzeStyle(tpl) {
+    const img = tpl.img, iw = img.naturalWidth, ih = img.naturalHeight;
+    const k = Math.min(1, 1568 / Math.max(iw, ih));
+    const c = document.createElement('canvas'); c.width = Math.round(iw * k); c.height = Math.round(ih * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const image = c.toDataURL('image/jpeg', .9).split(',')[1];
+    const res = await fetch('/api/design-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, mediaType: 'image/jpeg' }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.family || !(data.family.variations || []).length) throw new Error(data.error || `Server answered ${res.status}`);
+    return data.family;
+  }
+  // Realistic backgrounds for the scenes the AI suggested: free CC0 photos (Openverse).
+  // The AI then looks at all candidates next to the template and keeps the ones a designer would use.
+  const thumbB64 = (img, max) => {
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, max / Math.max(w, h));
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return { data: c.toDataURL('image/jpeg', .8).split(',')[1], mediaType: 'image/jpeg' };
+  };
+  // Tiny fingerprint of a photo (8×8 brightness pattern) to spot the same picture under another id.
+  function photoHash(img) {
+    const c = document.createElement('canvas'); c.width = c.height = 8;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, 8, 8);
+    const d = x.getImageData(0, 0, 8, 8).data, g = [];
+    for (let i = 0; i < 64; i++) g.push(d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11);
+    const m = g.reduce((a, b) => a + b, 0) / 64;
+    return g.map((v) => (v > m ? 1 : 0));
+  }
+  const sameHash = (a, b) => a && b && a.reduce((n, v, i) => n + (v !== b[i]), 0) <= 6;
+
+  // more = true: the next page of results for every scene, added to the photos already found.
+  async function findScenePhotos(tpl, more = false) {
+    const fam = tpl.family, ref = fam.variations.find((x) => x.uses_photo) || fam.variations[0];
+    const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+    const scenes = (fam.scenes || []).slice(0, 10), cands = [];
+    tpl.photoPage = more ? (tpl.photoPage || 1) + 1 : 1;
+    tpl.seenStock = more && tpl.seenStock ? tpl.seenStock : new Set();
+    const known = () => [...(more ? tpl.stock || [] : []), ...state.images, ...cands.map((c) => c.im)];
+    let done = 0;
+    await pool(scenes, 5, async (sc) => {
+      try {
+        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(sc.query)}&page=${tpl.photoPage}`)).json();
+        for (const ph of photos.filter((p) => !tpl.seenStock.has(p.id)).slice(0, 4)) {
+          tpl.seenStock.add(ph.id);
+          try {
+            const full = await loadImage(`/api/photo?id=${encodeURIComponent(ph.id)}`);
+            if (Math.min(full.naturalWidth, full.naturalHeight) < 600) continue;
+            const k = Math.min(1, 1800 / Math.max(full.naturalWidth, full.naturalHeight)); // keep memory low
+            const img = document.createElement('canvas'); img.width = Math.round(full.naturalWidth * k); img.height = Math.round(full.naturalHeight * k);
+            img.getContext('2d').drawImage(full, 0, 0, img.width, img.height);
+            const im = { id: `stock-${ph.id}`, name: sc.query, img, stock: true, credit: ph.creator, hash: photoHash(img) };
+            if (known().some((k) => sameHash(k.hash || (k.img && (k.hash = photoHash(k.img))), im.hash))) continue; // same picture again
+            cands.push({ im, scene: sc.query, cost: specCrops(im, ref, W, H)[0].cost, score: 5 });
+          } catch { /* skip this photo */ }
+        }
+      } catch { /* skip this scene */ }
+      if (state.templates.includes(tpl)) setStatus(`Finding realistic backgrounds… ${++done} / ${scenes.length} scenes`);
+    });
+    let rated = false;
+    if (cands.length) {
+      if (state.templates.includes(tpl)) setStatus(`AI is choosing the best of ${cands.length} backgrounds…`);
+      try {
+        const res = await fetch('/api/rate-photos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ template: thumbB64(tpl.img, 512), photos: cands.map((c) => thumbB64(c.im.img, 320)) }) });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.ratings)) {
+          for (const r of data.ratings) { const c = cands[Math.round(r.photo) - 1]; if (c) { c.score = clampN(r.score, 0, 10); c.reason = r.reason; } }
+          rated = true;
+        }
+      } catch { /* keep the calm-space check only */ }
+    }
+    const rank = (c) => c.score * 3 - c.cost / 10;
+    let keep = cands.filter((c) => (rated ? c.score >= 6 : c.cost < 40)).sort((a, b) => rank(b) - rank(a));
+    if (keep.length < 10) keep = keep.concat(cands.filter((c) => !keep.includes(c) && (rated ? c.score >= 4 : c.cost < 60)).sort((a, b) => rank(b) - rank(a)).slice(0, 10 - keep.length)); // top up with the next best
+    const perScene = {};
+    const picked = keep.filter((c) => (perScene[c.scene] = (perScene[c.scene] || 0) + 1) <= 2).map((c) => Object.assign(c.im, { aiScore: c.score }));
+    tpl.stock = more ? [...(tpl.stock || []), ...picked] : picked;
+    tpl.stockRated = rated;
+    return picked.length;
+  }
+
+  function startStyleAnalysis(tpl) {
+    tpl.aiState = 'reading';
+    tpl.specPromise = analyzeStyle(tpl).then(async (family) => {
+      tpl.family = family; tpl.spec = family.variations[0];
+      if (state.templates.includes(tpl)) setStatus('AI read the design — finding realistic backgrounds…');
+      await findScenePhotos(tpl).catch(() => { tpl.stock = []; });
+      tpl.aiState = 'done';
+      if (state.templates.includes(tpl)) setStatus(`AI designed ${family.variations.length} layouts in the style of "${tpl.name}" and ${tpl.stockRated ? 'picked' : 'found'} ${tpl.stock.length} realistic backgrounds (${[...new Set(tpl.stock.map((x) => x.name))].join(', ') || 'none'}).`);
+    }, (err) => {
+      tpl.aiState = 'failed'; tpl.aiError = err.message;
+      if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the built-in pattern instead.`, true);
+    }).finally(() => { if (state.templates.includes(tpl)) renderTplList(); });
+    return tpl.specPromise;
+  }
+
+  // Load any Google Font the spec names (weights/italics where the family has them).
+  const fontLinks = new Map();
+  function loadFontFamily(family) {
+    if (!family) return Promise.resolve();
+    if (fontLinks.has(family)) return fontLinks.get(family);
+    const q = family.replace(/ /g, '+');
+    const p = new Promise((resolve) => {
+      const add = (href, onerror) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; l.onload = resolve; l.onerror = onerror; document.head.appendChild(l); };
+      add(`https://fonts.googleapis.com/css2?family=${q}:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap`,
+        () => add(`https://fonts.googleapis.com/css2?family=${q}:wght@400;700&display=swap`,
+          () => add(`https://fonts.googleapis.com/css2?family=${q}&display=swap`, resolve)));
+    });
+    fontLinks.set(family, p);
+    return p;
+  }
+
+  const clampN = (v, a, b) => Math.min(b, Math.max(a, Number.isFinite(v) ? v : a));
+  const specBox = (b, W, H) => ({ x: clampN(b.x, 0, 1) * W, y: clampN(b.y, 0, 1) * H, w: clampN(b.w, 0, 1) * W, h: clampN(b.h, 0, 1) * H });
+  const specColor = (hex, a = 1) => rgba(/^#[0-9a-f]{6}$/i.test(hex || '') ? hex : '#000000', clampN(a, 0, 1));
+  function shapePath(ctx, r, shape, radius) {
+    ctx.beginPath();
+    if (shape === 'circle') {
+      ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
+    } else if (shape === 'arch') {
+      const rr = r.w / 2;
+      ctx.moveTo(r.x, r.y + r.h); ctx.lineTo(r.x, r.y + rr);
+      ctx.arc(r.x + rr, r.y + rr, rr, Math.PI, 0); ctx.lineTo(r.x + r.w, r.y + r.h); ctx.closePath();
+    } else if (radius > 0) {
+      ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(radius, r.w / 2, r.h / 2));
+    } else ctx.rect(r.x, r.y, r.w, r.h);
+  }
+  const specFont = (st, size) => `${st.italic ? 'italic' : 'normal'} ${Math.round(st.font_weight || 400)} ${size}px "${st.font_family}"`;
+
+  // One line of fixed text (header, labels), shrunk to fit its box.
+  function specLine(ctx, text, b, align, st, W) {
+    if (!text || b.w <= 0) return;
+    const t = st.uppercase ? text.toUpperCase() : text;
+    let size = Math.max(8, (st.size || .03) * W);
+    for (;;) {
+      ctx.font = specFont(st, size); ctx.letterSpacing = `${(st.letter_spacing || 0) * size}px`;
+      if (ctx.measureText(t).width <= b.w * 1.02 || size <= 8) break;
+      size *= .95;
+    }
+    let col = /^#[0-9a-f]{6}$/i.test(st.color || '') ? st.color : '#ffffff';
+    const tw = Math.min(b.w, ctx.measureText(t).width), tx = align === 'right' ? b.x + b.w - tw : align === 'left' ? b.x : b.x + (b.w - tw) / 2;
+    const l = regionLum(ctx.canvas, { x: tx, y: b.y + b.h / 2 - size * .6, w: Math.max(4, tw), h: size * 1.2 });
+    if (contrast(hexRgb(col), [l, l, l]) < 2.6) col = l > 140 ? '#2e2c33' : '#ffffff'; // a new background may hide it: switch to dark/light ink
+    ctx.fillStyle = col; ctx.textBaseline = 'middle';
+    ctx.textAlign = align === 'justify' ? 'center' : align;
+    ctx.fillText(t, align === 'right' ? b.x + b.w : align === 'left' ? b.x : b.x + b.w / 2, b.y + b.h / 2);
+    ctx.letterSpacing = '0px'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  }
+
+  // Canvas background of a design: flat, gradient, glow, watercolour wash or paper.
+  function specBackground(ctx, bg, fallback, W, H, seed) {
+    const cols = ((bg && bg.colors) || []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
+    if (!cols.length) cols.push(/^#[0-9a-f]{6}$/i.test(fallback || '') ? fallback : '#e8e4df');
+    const type = bg ? bg.type : 'solid';
+    const stops = (g) => cols.forEach((c, i) => g.addColorStop(cols.length === 1 ? 0 : i / (cols.length - 1), c));
+    if (type === 'solid' || cols.length === 1) { ctx.fillStyle = cols[0]; ctx.fillRect(0, 0, W, H); } else if (type === 'radial-glow') {
+      const g = ctx.createRadialGradient(W * .5, H * .42, 0, W * .5, H * .42, Math.hypot(W, H) * .62); stops(g);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else { // CSS-style angle: 0 = to top, 90 = to right, 180 = to bottom
+      const a = ((Number.isFinite(bg.angle) ? bg.angle : 180) * Math.PI) / 180, vx = Math.sin(a), vy = -Math.cos(a);
+      const len = Math.abs(W * vx) + Math.abs(H * vy);
+      const g = ctx.createLinearGradient(W / 2 - vx * len / 2, H / 2 - vy * len / 2, W / 2 + vx * len / 2, H / 2 + vy * len / 2); stops(g);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    let sd = seed || 7;
+    const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    if (type === 'watercolor') { // soft pigment blooms + downward drips
+      const dark = cols.reduce((a, c) => (relLum(hexRgb(c)) < relLum(hexRgb(a)) ? c : a));
+      ctx.save(); ctx.filter = `blur(${Math.round(W * .045)}px)`;
+      for (let i = 0; i < 16; i++) {
+        ctx.globalAlpha = .1 + rnd() * .18; ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
+        ctx.beginPath(); ctx.ellipse(rnd() * W, rnd() * H * .8, W * (.12 + rnd() * .28), H * (.08 + rnd() * .2), rnd() * Math.PI, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.filter = `blur(${Math.round(W * .008)}px)`;
+      for (let i = 0; i < 46; i++) {
+        const x = rnd() * W, h = H * (.15 + rnd() * .5), w = W * (.004 + rnd() * .02);
+        const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, rgba(dark, .35 * rnd() + .08)); g.addColorStop(1, rgba(dark, 0));
+        ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(x, 0, w, h);
+      }
+      ctx.restore();
+    }
+    const tex = Math.max(clampN(bg && bg.texture, 0, 1), type === 'paper' ? .5 : type === 'watercolor' ? .35 : 0);
+    if (tex > 0) {
+      ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = tex * .7;
+      ctx.drawImage(paperTexture(W, H), 0, 0); ctx.restore();
+    }
+  }
+
+  // Which crop of a photo keeps the whisper on calm space (sky, wall, blur) and off faces.
+  const cropCache = new Map();
+  function specCrops(im, sp, W, H) {
+    const key = `${im.id}|${sp.name}|${W}x${H}`;
+    if (cropCache.has(key)) return cropCache.get(key);
+    const sw = 96, sh = Math.max(8, Math.round(96 * H / W)), k = sw / W;
+    const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    const pa = specBox(sp.photo.area, W, H), wb = specBox(sp.whisper.box, W, H);
+    const box = { x: wb.x * k, y: wb.y * k, w: wb.w * k, h: wb.h * k };
+    const out = [[.5, .5], [.5, .3], [.5, .72], [.25, .5], [.75, .5]].map(([ax, ay]) => {
+      cx.fillStyle = '#808080'; cx.fillRect(0, 0, sw, sh);
+      drawCover(cx, im.img, pa.x * k, pa.y * k, pa.w * k, pa.h * k, ax, ay);
+      return { ax, ay, cost: zoneCost(sceneGrid(c), box, sw, sh) };
+    }).sort((a, b) => a.cost - b.cost);
+    cropCache.set(key, out);
+    return out;
+  }
+
+  // Every AI design is a full-bleed photo post: no framed (arch / circle / card) photos,
+  // no decorative shapes, no solid panels hiding the photo, no flat painted backgrounds.
+  const photoOnlyCache = new WeakMap();
+  function photoOnly(sp) {
+    if (photoOnlyCache.has(sp)) return photoOnlyCache.get(sp);
+    const out = {
+      ...sp,
+      uses_photo: true,
+      shapes: [],
+      photo: { ...sp.photo, area: { x: 0, y: 0, w: 1, h: 1 }, shape: 'rect', corner_radius: 0, border_width: 0 },
+      overlays: (sp.overlays || []).filter((o) => o.type !== 'solid' || (o.opacity || 0) <= 0.45).map((o) => ({ ...o, corner_radius: 0 })),
+      whisper: { ...sp.whisper, panel_opacity: 0 },
+    };
+    photoOnlyCache.set(sp, out);
+    return out;
+  }
+
+  async function renderSpec({ spec: sp, tpl, im, v, text, W, H, logo, brand }) {
+    const ws = sp.whisper, st = ws.style, hd = sp.header;
+    const styles = [st, { ...st, font_family: ws.emphasis_font_family, font_weight: ws.emphasis_weight, italic: true }, hd.style, ...(sp.labels || []).map((l) => l.style)];
+    await Promise.all([...new Set(styles.map((s) => s.font_family))].map(loadFontFamily));
+    await Promise.all(styles.map((s) => document.fonts.load(specFont(s, 40)).catch(() => {})));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+
+    // 1. background, then (photo designs) the photo in its area with its filters and tint
+    specBackground(ctx, sp.background, sp.background_color, W, H, 11 + v.c * 97 + (sp.name || '').length);
+    const ph = sp.photo, pa = specBox(ph.area, W, H);
+    const withPhoto = sp.uses_photo !== false && im && im.img;
+    if (ph.shape === 'circle') { const d = Math.min(pa.w, pa.h); pa.x += (pa.w - d) / 2; pa.y += (pa.h - d) / 2; pa.w = pa.h = d; }
+    if (withPhoto && pa.w > 2 && pa.h > 2) {
+      ctx.save(); shapePath(ctx, pa, ph.shape, ph.shape === 'rounded' ? (ph.corner_radius || .03) * W : 0); ctx.clip();
+      ctx.filter = `brightness(${clampN(ph.brightness, .2, 3)}) contrast(${clampN(ph.contrast, .2, 3)}) saturate(${1 + (clampN(ph.saturation, 0, 3) - 1) * .5}) sepia(${clampN(ph.sepia, 0, 1) * .4}) blur(${clampN(ph.blur, 0, .05) * W}px)`;
+      const crops = specCrops(im, sp, W, H), { ax, ay } = crops[v.c % Math.min(3, crops.length)]; // calmest crops first
+      drawCover(ctx, im.img, pa.x, pa.y, pa.w, pa.h, ax, ay);
+      ctx.filter = 'none';
+      if (ph.tint_opacity > 0 && ph.tint_blend !== 'color') {
+        ctx.globalCompositeOperation = ph.tint_blend === 'normal' ? 'source-over' : ph.tint_blend;
+        ctx.fillStyle = specColor(ph.tint_color, ph.tint_opacity); ctx.fillRect(pa.x, pa.y, pa.w, pa.h);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.restore();
+      if (ph.border_width > 0) { ctx.strokeStyle = specColor(ph.border_color); ctx.lineWidth = ph.border_width * W; shapePath(ctx, pa, ph.shape, ph.shape === 'rounded' ? (ph.corner_radius || .03) * W : 0); ctx.stroke(); }
+    }
+
+    // 2. overlays (washes, gradients, vignettes, panels) in paint order
+    for (const o of sp.overlays || []) {
+      const r = specBox(o.area, W, H), a = clampN(o.opacity, 0, 1);
+      if (a <= 0 || r.w <= 0 || r.h <= 0) continue;
+      if (o.type === 'linear-gradient') {
+        const d = o.direction;
+        const [x0, y0, x1, y1] = d === 'to-top' ? [0, r.y + r.h, 0, r.y] : d === 'to-bottom' ? [0, r.y, 0, r.y + r.h] : d === 'to-left' ? [r.x + r.w, 0, r.x, 0] : [r.x, 0, r.x + r.w, 0];
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, specColor(o.color, a)); g.addColorStop(1, specColor(o.color, 0));
+        ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
+      } else if (o.type === 'vignette') {
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2, R = Math.hypot(r.w, r.h) / 2;
+        const g = ctx.createRadialGradient(cx, cy, R * .45, cx, cy, R);
+        g.addColorStop(0, specColor(o.color, 0)); g.addColorStop(1, specColor(o.color, a));
+        ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
+      } else if (r.w > W * .9 && r.h < H * .9 && (r.y < H * .02 || r.y + r.h > H * .98)) { // a wash along the top or bottom: soft edge
+        const top = r.y < H * .02, g = ctx.createLinearGradient(0, top ? r.y : r.y + r.h, 0, top ? r.y + r.h : r.y);
+        g.addColorStop(0, specColor(o.color, a)); g.addColorStop(.55, specColor(o.color, a * .8)); g.addColorStop(1, specColor(o.color, 0));
+        ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
+      } else {
+        ctx.fillStyle = specColor(o.color, a); shapePath(ctx, r, 'rect', (o.corner_radius || 0) * W); ctx.fill();
+      }
+    }
+
+    // 3. decorative shapes (lines, frames, dots)
+    for (const s of sp.shapes || []) {
+      const r = specBox(s.area, W, H), sw = Math.max(1, (s.stroke_width || .003) * W);
+      ctx.globalAlpha = clampN(s.opacity, 0, 1);
+      ctx.fillStyle = ctx.strokeStyle = specColor(s.color); ctx.lineWidth = sw;
+      if (s.color2 && s.color2 !== s.color && !s.type.endsWith('outline') && s.type !== 'line') {
+        const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h); g.addColorStop(0, specColor(s.color)); g.addColorStop(1, specColor(s.color2)); ctx.fillStyle = g;
+      }
+      if (s.type === 'line') { ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + r.w, r.y + r.h); ctx.stroke(); } else {
+        shapePath(ctx, r, s.type.startsWith('circle') ? 'circle' : 'rect', (s.corner_radius || 0) * W);
+        if (s.type.endsWith('outline')) ctx.stroke(); else ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 4. the whisper in the template's box and typography, key phrase emphasised the same way
+    const body = st.uppercase ? text.toUpperCase() : text;
+    const words = parseWhisper(body);
+    const opts = emphasisOptions(words);
+    const emphasis = ws.emphasis === 'none' && /\*[^*]+\*/.test(text) ? 'bold' : ws.emphasis; // your *stars* always show
+    const emph = emphasis === 'none' ? words.map(() => false) : opts[v.a % opts.length];
+    const bw = Math.round(st.font_weight || 400);
+    const ew = Math.round(ws.emphasis_weight > bw ? ws.emphasis_weight : Math.min(900, bw + 200));
+    const pf = { family: st.font_family, style: st.italic ? 'italic' : 'normal', light: bw, bold: bw, emStyle: st.italic ? 'italic' : 'normal' };
+    const o = {};
+    if (['bold-italic', 'bold', 'italic'].includes(emphasis)) {
+      pf.emFamily = ws.emphasis === emphasis ? ws.emphasis_font_family : st.font_family;
+      pf.emStyle = emphasis === 'bold' ? pf.style : 'italic';
+      pf.bold = emphasis === 'italic' ? bw : ew;
+    }
+    if (emphasis === 'color') o.emColor = specColor(ws.emphasis_color);
+    if (emphasis === 'highlight' || emphasis === 'underline') { o.mark = emphasis; o.markColor = specColor(ws.emphasis_color); }
+    let b = specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
+    const manualTemplate = tpl && tpl.textManual && tpl.text;
+    if (manualTemplate) {
+      b = specBox(tpl.text, W, H);
+    }
+    if (!manualTemplate && withPhoto && pa.w < W * .95 && overlapArea(b, pa) > b.w * b.h * .05) { // card/arch/side photo: keep the whisper beside or below it
+      const m = W * .04;
+      const room = [
+        { x: b.x, y: b.y, w: pa.x - m - b.x, h: b.h },
+        { x: pa.x + pa.w + m, y: b.y, w: b.x + b.w - (pa.x + pa.w + m), h: b.h },
+        { x: b.x, y: pa.y + pa.h + m, w: b.w, h: Math.min(b.h * 1.4, H - (pa.y + pa.h + m) - W * .12) },
+      ].filter((r) => r.w > W * .3 && r.h > W * .12);
+      if (room.length) Object.assign(b, room.reduce((a, r) => (r.w * r.h > a.w * a.h ? r : a)));
+    }
+    const target = clampN(st.size, .015, .2) * W;
+    ctx.letterSpacing = `${(st.letter_spacing || 0) * target}px`;
+    let L = layoutRich(ctx, words, emph, pf, b.w, b.h * 1.25, Math.round(target * 1.1), Math.round(Math.max(W * .018, target * .45)), lh);
+    if (!L.fits) L = layoutRich(ctx, words, emph, pf, b.w, H - b.y - W * .04, Math.round(target), Math.round(W * .016), lh); // longer whisper: grow downward
+    const th = L.lines.length * L.size * lh;
+    let ty = ws.vertical === 'middle' ? b.y + (b.h - th) / 2 : ws.vertical === 'bottom' ? b.y + b.h - th : b.y;
+    ty = clampN(ty, W * .02, H - th - W * .02);
+    const ink = specColor(st.color), inkRgb = hexRgb(/^#[0-9a-f]{6}$/i.test(st.color) ? st.color : '#ffffff');
+    if (ws.panel_opacity > 0) {
+      const p = L.size * .8;
+      ctx.fillStyle = specColor(ws.panel_color, ws.panel_opacity);
+      shapePath(ctx, { x: b.x - p, y: ty - p, w: b.w + 2 * p, h: th + 2 * p }, 'rect', (ws.panel_radius || 0) * W); ctx.fill();
+    } else { // a new photo may be brighter/darker than the template's: add a soft scrim if the text would get lost
+      const l = regionLum(c, { x: b.x, y: ty, w: b.w, h: th });
+      if (contrast(inkRgb, [l, l, l]) < 2.4) {
+        const lightInk = relLum(inkRgb) > .5, cx = b.x + b.w / 2, cy = ty + th / 2, R = Math.max(b.w, th) * .75;
+        const g = ctx.createRadialGradient(cx, cy, R * .2, cx, cy, R);
+        const col = lightInk ? '#101418' : '#ffffff', a = lightInk ? .38 : .5;
+        g.addColorStop(0, rgba(col, a)); g.addColorStop(.6, rgba(col, a * .7)); g.addColorStop(1, rgba(col, 0));
+        ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      }
+    }
+    if (ws.quote_marks) {
+      ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = ws.emphasis_color && ws.emphasis !== 'none' ? specColor(ws.emphasis_color) : ink;
+      ctx.font = `700 ${L.size * 3}px "${ws.emphasis_font_family || st.font_family}"`; ctx.textBaseline = 'top';
+      ctx.textAlign = ws.align === 'center' ? 'center' : ws.align === 'right' ? 'right' : 'left';
+      ctx.fillText('“', ws.align === 'center' ? b.x + b.w / 2 : ws.align === 'right' ? b.x + b.w : b.x, Math.max(0, ty - L.size * 2.1));
+      ctx.restore();
+    }
+    ctx.fillStyle = ink;
+    if (ws.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0015; }
+    drawRich(ctx, L, b.x, ty, b.w, ws.align, pf, lh, o);
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.letterSpacing = '0px';
+
+    // 5. header: your header text in the template's header style, plus a logo
+    if (hd.show) {
+      specLine(ctx, brand, specBox(hd.box, W, H), hd.align, hd.style, W);
+      if (hd.logo !== 'none') {
+        const lb = specBox(hd.logo_box, W, H);
+        let mark = logo || null;
+        const src = tpl && tpl.family ? tpl.family.variations[0].header : hd; // where the logo really is in the template
+        if (!mark && tpl && src.logo !== 'none' && src.logo_box.w > .01) { try { tpl._mark ||= liftMark(tpl.img, src.logo_box); mark = tpl._mark; } catch { /* no logo */ } }
+        if (mark && lb.w > 2 && lb.h > 2) {
+          const mw = mark.naturalWidth || mark.width, mh = mark.naturalHeight || mark.height, k = Math.min(lb.w / mw, lb.h / mh);
+          ctx.drawImage(mark, lb.x + (lb.w - mw * k) / 2, lb.y + (lb.h - mh * k) / 2, mw * k, mh * k);
+        }
+      }
+    }
+
+    // 6. fixed labels copied from the template (attribution, website, handle)
+    for (const lab of sp.labels || []) specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W);
     return toJpeg(c);
   }
 
@@ -3635,6 +4042,10 @@
     const sg = sceneGrid(c);
     const zones = [
       { id: 'top', box: { x: W * .06, y: H * .1, w: W * .88, h: H * .38 }, bias: .92 },
+      { id: 'top-left', box: { x: W * .06, y: H * .12, w: W * .42, h: H * .28 }, bias: 1 },
+      { id: 'top-right', box: { x: W * .52, y: H * .12, w: W * .42, h: H * .28 }, bias: 1 },
+      { id: 'bottom-left', box: { x: W * .06, y: H * .58, w: W * .42, h: H * .28 }, bias: 1 },
+      { id: 'bottom-right', box: { x: W * .52, y: H * .58, w: W * .42, h: H * .28 }, bias: 1 },
       { id: 'bottom', box: { x: W * .06, y: H * .52, w: W * .88, h: H * .38 }, bias: 1 },
       { id: 'left', box: { x: W * .05, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
       { id: 'right', box: { x: W * .51, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
@@ -3717,7 +4128,19 @@
         for (const mood of BG_MOODS) sources.push({ kind: 'pattern', pat, im: genBackground(pat, kind, mood, W, H), extra: images.length > 0 });
       }
     }
-    return sources;
+    // references the AI has read: its design ideas instead of the built-in pattern
+    const designed = new Set(pats.filter((p) => p.ref && p.ref.family));
+    if (!designed.size) return sources;
+    const out = sources.filter((s) => !(s.kind === 'pattern' && designed.has(s.pat)));
+    for (const pat of designed) {
+      const found = [...images, ...(pat.ref.stock || [])];
+      const fallbackPhotos = found.length ? found : BG_KINDS.filter((k) => k.id !== 'dreamy').slice(0, 3).map((k) => genBackground(pat, k, BG_MOODS[0], W, H));
+      pat.ref.family.variations.forEach((raw, idx) => {
+        const spec = photoOnly(raw);
+        for (const im of fallbackPhotos) out.push({ kind: 'pattern', pat, spec, idx, im });
+      });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -3785,6 +4208,16 @@
 
   function sourceScore(src, textLen) {
     if (src.kind === 'tpl') return { score: 13, cat: `tpl-${src.tpl.id}` }; // your own templates come first
+    if (src.kind === 'pattern' && src.spec) { // your template's own layout on every photo first, other layouts after
+      let score = src.idx === 0 ? 16 : 8;
+      if (src.spec.uses_photo) {
+        const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+        score -= src.im.gen ? 4 : Math.min(3, specCrops(src.im, src.spec, W, H)[0].cost / 12);
+        if (!src.im.stock && !src.im.gen) score += 1; // your own photos lead
+        if (src.im.aiScore) score += (src.im.aiScore - 7) * .6; // the AI's favourite backgrounds first
+      }
+      return { score, cat: src.idx === 0 ? `ai-template:${src.im.id}` : src.spec.uses_photo ? 'ai-photo' : 'ai-design', lid: src.idx === 0 && !src.im.none ? `ai0:${src.im.id}` : `ai${src.idx}`, theme: src.im.none ? null : src.im.id };
+    }
     if (src.kind === 'pattern' && src.style) { // vary style, image and colour mood
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       const im = src.im, imgKey = im.gen ? im.kind : im.id;
@@ -3841,7 +4274,7 @@
     }
     return out;
   }
-  const srcId = (src) => (src.kind === 'pattern' ? (src.style ? `sty@${src.style.id}` : `pat@${src.pat.id}`) : src.kind === 'tpl' ? src.tpl.id : src.kind === 'text' ? `${src.tl.id}@${src.tpl ? src.tpl.id : src.theme ? src.theme.id : src.im.id}` : src.layout.id + (src.theme ? `@${src.theme.id}` : ''));
+  const srcId = (src) => (src.kind === 'pattern' ? (src.style ? `sty@${src.style.id}` : `${src.spec ? `ai${src.idx}` : 'pat'}@${src.pat.id}`) : src.kind === 'tpl' ? src.tpl.id : src.kind === 'text' ? `${src.tl.id}@${src.tpl ? src.tpl.id : src.theme ? src.theme.id : src.im.id}` : src.layout.id + (src.theme ? `@${src.theme.id}` : ''));
   const sourceKey = (src, text) => [text, src.kind, srcId(src), src.im ? src.im.id : '-'].join('|');
 
   function makeJob(src, v, text) {
@@ -3856,6 +4289,16 @@
         run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand }),
         name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
         label: { layout: src.style.name, style: `${src.im.name}${src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
+      };
+    }
+    if (src.kind === 'pattern' && src.spec) {
+      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const st = src.spec.whisper.style;
+      return {
+        src, text, font: { weight: st.font_weight, family: st.font_family },
+        run: () => renderSpec({ spec: src.spec, tpl: src.pat.ref, im: src.im, v, text, W, H, logo, brand }),
+        name: `${base}_${slug(src.spec.name || src.pat.name)}_${tag}${src.im.none ? '' : `_${slug(src.im.name)}`}`,
+        label: { layout: `${src.spec.name || 'AI design'}${src.idx === 0 ? ' · your template' : ''}`, style: src.im.none ? `${st.font_family} · ${src.spec.background ? src.spec.background.type : ''}` : `${src.im.name}${src.im.credit ? ` · photo: ${src.im.credit}` : ''} · ${st.font_family}` },
       };
     }
     if (src.kind === 'pattern') {
@@ -3957,23 +4400,51 @@
     const text = $('#whisper').value.trim();
     const images = state.images.filter((i) => !i.loading);
     if (!text) return setStatus('Please write the whisper first.', true);
+    const reading = state.templates.filter((t) => t.on && t.aiState === 'reading');
+    if (reading.length) {
+      busyGen = true; $('#startBtn').disabled = true;
+      setStatus('AI is reading the reference design…');
+      await Promise.all(reading.map((t) => t.specPromise));
+      busyGen = false; $('#startBtn').disabled = false;
+    }
+
+    // Each real background photo is used once per whisper: when they run out, find new ones.
+    if (!state.usedBg.has(text)) state.usedBg.set(text, new Set());
+    const usedBg = state.usedBg.get(text);
+    const onePhoto = (s) => s.kind === 'pattern' && s.spec && !s.im.gen;
+    const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
+    for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
+      const unused = [...images, ...(t.stock || [])].filter((im) => !usedBg.has(im.id)).length;
+      if (unused >= BATCH || (t.photoPage || 1) >= 8) continue;
+      busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
+      setStatus('Finding new backgrounds you have not used yet…');
+      for (let tries = 0; tries < 2 && (t.photoPage || 1) < 8; tries++) if (await findScenePhotos(t, true).catch(() => 0)) break;
+      busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
+    }
 
     const groups = rankSources(currentSources(images), text);
     const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));
     const jobs = [];
     let mode = 'new';
     for (const g of groups) {
-      const unseen = g.ranked.filter((s) => !state.shown.has(sourceKey(s, text)));
-      const take = unseen.slice(0, BATCH);
+      const unseen = g.ranked.filter((s) => !state.shown.has(sourceKey(s, text)) && fresh(s));
+      const take = [];
+      for (const s of unseen) {
+        if (take.length >= BATCH) break;
+        if (!fresh(s)) continue; // this photo was just taken by a better design
+        take.push(s);
+        if (onePhoto(s)) usedBg.add(s.im.id);
+      }
       let got = 0;
       for (const s of take) {
         const job = nextIdea(s, text, g.key === 'pattern' ? state.ideaSeq++ : 0);
         state.shown.add(sourceKey(s, text));
         if (job) { jobs.push(job); got++; }
       }
-      if (g.key === 'pattern' && take.length) { // only a few photos: more looks of the best ones
+      const again = take.filter((s) => !onePhoto(s)); // never the same background photo twice
+      if (g.key === 'pattern' && again.length) { // only a few photos: more looks of the best ones
         for (let i = 0, tries = 0; got < BATCH && tries < BATCH * 6; i++, tries++) {
-          const job = nextIdea(take[i % take.length], text, state.ideaSeq++);
+          const job = nextIdea(again[i % again.length], text, state.ideaSeq++);
           if (job) { jobs.push(job); got++; }
         }
       }
@@ -3981,17 +4452,18 @@
     if (!jobs.length) { // every layout shown already → variations, 10 at a time, best layouts first
       mode = 'variations';
       for (const g of groups) {
-        const ck = `${text}|${g.key}`;
+        const ck = `${text}|${g.key}`, list = g.ranked.filter((s) => !onePhoto(s));
+        if (!list.length) continue;
         let cur = state.varCursor.get(ck) || 0, got = 0, tries = 0;
-        while (got < BATCH && tries < g.ranked.length) {
-          const job = nextIdea(g.ranked[cur % g.ranked.length], text, state.ideaSeq++);
+        while (got < BATCH && tries < list.length) {
+          const job = nextIdea(list[cur % list.length], text, state.ideaSeq++);
           cur++; tries++;
           if (job) { jobs.push(job); got++; }
         }
         state.varCursor.set(ck, cur);
       }
     }
-    if (!jobs.length) return setStatus('No more new ideas for this whisper — add images/templates or change the whisper.', true);
+    if (!jobs.length) return setStatus('No more new backgrounds found for this whisper — add your own photos, another template, or change the whisper.', true);
 
     busyGen = true;
     $('#startBtn').disabled = true;
@@ -4005,7 +4477,12 @@
       if (pending.length === 4) { flush(); await new Promise((r) => setTimeout(r)); }
     }
     flush();
-    const left = groups.reduce((a, g) => a + g.ranked.filter((s) => !state.shown.has(sourceKey(s, text))).length, 0);
+    const freshBg = new Set(), left = groups.reduce((a, g) => a + g.ranked.filter((s) => {
+      if (state.shown.has(sourceKey(s, text)) || !fresh(s)) return false;
+      if (!onePhoto(s)) return true;
+      if (freshBg.has(s.im.id)) return false;
+      freshBg.add(s.im.id); return true; // count each unused photo once
+    }).length, 0);
     updateMoreLabel(left);
     setStatus(mode === 'new'
       ? (firstBatch ? `Showing the ${jobs.length} best-matching design${jobs.length > 1 ? 's' : ''}.` : `Added ${jobs.length} more design${jobs.length > 1 ? 's' : ''}.`) + (left ? ` Press "More ideas" for ${left} more design${left > 1 ? 's' : ''}.` : ' Press "More ideas" for fresh variations.')

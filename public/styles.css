@@ -342,16 +342,17 @@ input[type=file]::file-selector-button:hover { background: var(--surface-2); }
 .modal { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(8, 15, 28, .55); backdrop-filter: blur(3px); }
 .modal[hidden] { display: none; }
 .modal-box {
-  display: grid; grid-template-columns: minmax(0, 1fr) 320px; width: 100%; max-width: 1200px; max-height: calc(100vh - 32px);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+  width: 100%; max-width: 980px; height: min(680px, calc(100vh - 32px));
   overflow: hidden; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
 }
-@media (max-width: 800px) { .modal-box { grid-template-columns: 1fr; overflow: auto; } }
+@media (max-width: 800px) { .modal-box { grid-template-columns: 1fr; height: calc(100vh - 32px); overflow: hidden; } }
 .stage-wrap {
   display: flex; align-items: center; justify-content: center; min-width: 0; padding: 20px;
   background: #eef1f5 repeating-conic-gradient(#e6eaf0 0 25%, transparent 0 50%) 0 0 / 20px 20px;
 }
 .stage { position: relative; display: inline-block; line-height: 0; cursor: crosshair; touch-action: none; user-select: none; }
-.stage canvas { display: block; max-width: 100%; max-height: calc(100vh - 80px); border-radius: 4px; box-shadow: var(--shadow-md); }
+.stage canvas { display: block; max-width: 100%; max-height: calc(min(680px, 100vh - 32px) - 40px); border-radius: 4px; box-shadow: var(--shadow-md); }
 .box { position: absolute; border: 2px dashed; pointer-events: none; line-height: 1.2; }
 .box[hidden] { display: none; }
 .box span { position: absolute; top: -2px; left: -2px; padding: 2px 7px; border-radius: 4px 0 4px 0; font: 600 11px Inter, sans-serif; color: #fff; }
@@ -361,7 +362,11 @@ input[type=file]::file-selector-button:hover { background: var(--surface-2); }
 .photo-box span { background: #c2410c; }
 .erase-box { border-color: #7c3aed; background: rgba(124, 58, 237, .10); }
 
-.editor-side { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; border-left: 1px solid var(--border); }
+.editor-side { display: flex; flex-direction: column; gap: 16px; min-height: 0; height: 100%; padding: 20px; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; border-left: 1px solid var(--border); }
+.editor-side::-webkit-scrollbar { width: 10px; }
+.editor-side::-webkit-scrollbar-track { background: var(--surface-2); }
+.editor-side::-webkit-scrollbar-thumb { background: #aab3bf; border: 2px solid var(--surface-2); border-radius: 8px; }
+.editor-side::-webkit-scrollbar-thumb:hover { background: #8794a5; }
 .editor-head h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .editor-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-2); }
 .seg-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -374,6 +379,9 @@ input[type=file]::file-selector-button:hover { background: var(--surface-2); }
 .photo-opts .btn { justify-self: start; }
 #autoInfo { line-height: 1.6; }
 #autoInfo .sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; border: 1px solid rgba(0,0,0,.2); }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin: auto -20px -20px; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-2); }
+.modal-actions { position: sticky; bottom: -20px; z-index: 2; flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; margin: auto -20px -20px; padding: 10px 20px; border-top: 1px solid var(--border); background: var(--surface-2); }
 .auto-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--primary-50); color: var(--primary-active); font-size: 12.5px; font-weight: 500; }
 .auto-note svg { width: 15px; height: 15px; }
+
+.modal-close { position: absolute; top: 10px; right: 10px; z-index: 5; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 24px; line-height: 34px; padding: 0; box-shadow: var(--shadow-sm); }
+.modal-close:hover { background: var(--surface-2); color: var(--primary); }

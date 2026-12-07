@@ -1,4 +1,4 @@
-// Sadguru Whispers – tiny static server + Google Drive image proxy (no dependencies).
+// Sadguru Whispers – tiny static server + Google Drive image proxy + AI template reader.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -36,7 +36,10 @@ async function fetchDriveImage(id, size) {
   return null;
 }
 
-const decodeHtml = (t) => t.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+const UA = 'SadguruWhispersStudio/1.0 (local quote-post tool)';
+const photoUrls = new Map(); // Openverse photo id → file URL (filled by /api/photos)
+
+const decodeHtml =(t) => t.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
 
 // List the files in a publicly shared Google Drive folder (and its sub-folders, 2 levels).
 async function listDriveFolder(id, depth = 0, seen = new Set()) {
@@ -90,6 +93,80 @@ const server = http.createServer(async (req, res) => {
     } catch {
       res.writeHead(502, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Could not read the folder. Make sure it is shared as "Anyone with the link".' }));
+    }
+  }
+
+  // Free realistic backgrounds: Openverse search, CC0 / public-domain photos only (no key, no credit needed).
+  if (url.pathname === '/api/photos') {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
+    const page = Math.min(20, Math.max(1, Math.round(Number(url.searchParams.get('page')) || 1)));
+    if (!q) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"q required"}'); }
+    try {
+      const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=cc0,pdm&excluded_source=stocksnap&category=photograph&page_size=20&page=${page}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+      const d = await r.json();
+      const photos = (d.results || []).filter((x) => x.url && (!x.width || Math.min(x.width, x.height) >= 700)).map((x) => {
+        photoUrls.set(x.id, x.url);
+        return { id: x.id, title: x.title || '', creator: x.creator || '', source: x.source, license: x.license };
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ photos }));
+    } catch {
+      res.writeHead(502, { 'content-type': 'application/json' });
+      return res.end('{"error":"Photo search is not reachable right now."}');
+    }
+  }
+  if (url.pathname === '/api/photo') { // download a photo found above (by id, so only search results can be fetched)
+    const src = photoUrls.get(url.searchParams.get('id') || '');
+    if (!src) { res.writeHead(404); return res.end('Unknown photo'); }
+    try {
+      const r = await fetch(src, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(45000) });
+      const type = r.headers.get('content-type') || '';
+      if (!r.ok || !type.startsWith('image/')) throw new Error('not an image');
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'private, max-age=86400' });
+      return res.end(Buffer.from(await r.arrayBuffer()));
+    } catch {
+      res.writeHead(502); return res.end('Could not download photo');
+    }
+  }
+
+  // AI photo picker: scores candidate backgrounds against the template.
+  if (url.pathname === '/api/rate-photos' && req.method === 'POST') {
+    const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    let body = '';
+    try {
+      for await (const chunk of req) { body += chunk; if (body.length > 20e6) return send(413, { error: 'Too large' }); }
+      const { template, photos } = JSON.parse(body);
+      const ok = (im) => im && typeof im.data === 'string' && /^image\/(jpeg|png|webp)$/.test(im.mediaType);
+      if (!ok(template) || !Array.isArray(photos) || !photos.length || photos.length > 40 || !photos.every(ok)) return send(400, { error: 'Send { template, photos: [{ data, mediaType }] }' });
+      let mod;
+      try { mod = await import('./design-spec.js'); } catch { return send(503, { error: 'AI is not installed. Run "npm install" and restart.' }); }
+      try { return send(200, await mod.ratePhotos(template, photos)); } catch (err) {
+        console.error('rate-photos:', err && err.message);
+        const { status, error } = mod.explainError(err);
+        return send(status, { error });
+      }
+    } catch { return send(400, { error: 'Bad request' }); }
+  }
+
+  // AI style matching: Claude reads a template image and returns its design spec.
+  if (url.pathname === '/api/design-spec' && req.method === 'POST') {
+    const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    let body = '';
+    try {
+      for await (const chunk of req) { body += chunk; if (body.length > 12e6) return send(413, { error: 'Image too large' }); }
+      const { image, mediaType } = JSON.parse(body);
+      if (typeof image !== 'string' || !/^image\/(jpeg|png|webp|gif)$/.test(mediaType)) return send(400, { error: 'Send { image: <base64>, mediaType }' });
+      let mod;
+      try { mod = await import('./design-spec.js'); } catch { return send(503, { error: 'AI style matching is not installed. Run "npm install" and restart.' }); }
+      try {
+        return send(200, { family: await mod.designSpec(image, mediaType) });
+      } catch (err) {
+        console.error('design-spec:', err && err.message);
+        const { status, error } = mod.explainError(err);
+        return send(status, { error });
+      }
+    } catch {
+      return send(400, { error: 'Bad request' });
     }
   }
 

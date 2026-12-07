@@ -4,9 +4,34 @@ Create "Sadguru Whispers" quote images in many layout/style combinations, approv
 
 ## Run
 ```
+npm install
 npm start
 ```
-Open http://localhost:3000 (needs Node 18+; no packages to install).
+Keys go in a `.env` file next to `server.js` (it is git-ignored and loaded by `npm start`):
+```
+GEMINI_API_KEY=...          # free, from aistudio.google.com
+ANTHROPIC_API_KEY=sk-ant-...  # optional, used first when the account has credits
+```
+Open http://localhost:3000 (needs Node 18+).
+
+## AI designer
+When you add a reference design, an AI art director reads it — Claude (claude-opus-5-5) if your Anthropic
+account has credits, otherwise Google Gemini 3.5 Flash on its free tier (retried automatically when busy).
+It works out the series identity (header style, logo, typeface, emphasis, margins, mood) and returns
+**8 designs**: the first is your template itself, the other 7 are new ideas in the same series — gradients,
+a glowing circle, watercolour, paper, a card, a full photo with a fade, a split photo, an arch-framed photo.
+It also suggests 10 photo scenes that suit the series (e.g. "misty mountains", "desert dunes", "sunset sky").
+The app searches free CC0 / public-domain photos for each scene (Openverse — no key, no credit needed),
+and the AI looks at all candidates next to your template and keeps the realistic, calm ones with room for
+the text (no drawings, people, cars, frames…). **Your template's own layout is shown first on all these
+different backgrounds**; the other layouts follow with "More ideas". Your own photos are used too, and lead.
+Reading a template + finding backgrounds takes about 1–3 minutes on Gemini's free tier.
+For photo designs the app picks the photos (and the crop) with calm space where the whisper goes, keeps text
+off faces and beside photo cards, and spreads your photos across designs. Header and labels switch to a
+dark or light ink if a new background would hide them; your *stars* phrase is always emphasised.
+The reference shows an **AI style** badge when this worked (hover it to see the series and design names).
+If there is no key, or the AI is unavailable, the badge says **Pattern** and the built-in pattern is used.
+Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (drawing).
 
 ## How to use
 1. Type the whisper. Wrap words in `*stars*` to choose the **bold-italic** phrase yourself
