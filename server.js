@@ -148,6 +148,25 @@ const server = http.createServer(async (req, res) => {
     } catch { return send(400, { error: 'Bad request' }); }
   }
 
+  // AI person finder: where the person (face + body) is in each photo, and how well it suits the whisper.
+  if (url.pathname === '/api/find-people' && req.method === 'POST') {
+    const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    let body = '';
+    try {
+      for await (const chunk of req) { body += chunk; if (body.length > 20e6) return send(413, { error: 'Too large' }); }
+      const { text, photos } = JSON.parse(body);
+      const ok = (im) => im && typeof im.data === 'string' && /^image\/(jpeg|png|webp)$/.test(im.mediaType);
+      if (typeof text !== 'string' || !Array.isArray(photos) || !photos.length || photos.length > 16 || !photos.every(ok)) return send(400, { error: 'Send { text, photos: [{ data, mediaType }] }' });
+      let mod;
+      try { mod = await import('./design-spec.js'); } catch { return send(503, { error: 'AI is not installed. Run "npm install" and restart.' }); }
+      try { return send(200, await mod.findPeople(text, photos)); } catch (err) {
+        console.error('find-people:', err && err.message);
+        const { status, error } = mod.explainError(err);
+        return send(status, { error });
+      }
+    } catch { return send(400, { error: 'Bad request' }); }
+  }
+
   // AI style matching: Claude reads a template image and returns its design spec.
   if (url.pathname === '/api/design-spec' && req.method === 'POST') {
     const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };

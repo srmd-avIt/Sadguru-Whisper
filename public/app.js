@@ -1834,12 +1834,19 @@
     await pool(files, 6, async (f) => {
       try {
         const im = await loadDriveImage(f.id, f.name, 360);
-        scored.push({ f, score: photoPickScore(im, f.name, text) });
+        scored.push({ f, im, score: photoPickScore(im, f.name, text) });
         URL.revokeObjectURL(im.src);
       } catch { /* not an image or not shared */ }
       setStatus(`Checking folder photos ${++done} / ${files.length}…`);
     });
     if (!scored.length) throw new Error('Could not open the photos in that folder.');
+    if (text.trim()) { // the AI finds Pujya Gurudevshri in each photo and picks the ones that suit this whisper
+      scored.sort((p, q) => q.score - p.score);
+      const look = scored.slice(0, 48);
+      const err = await analyzePeople(look.map((p) => p.im), text.trim(), (n, t) => setStatus(`AI is choosing the photos that suit this whisper ${n} / ${t}…`));
+      if (err) console.warn('find-people:', err);
+      for (const p of look) p.score = photoPickScore(p.im, p.f.name, text);
+    }
     scored.sort((p, q) => q.score - p.score);
     const want = $('#pickCount').value;
     const pick = want === 'all' ? scored : scored.slice(0, Number(want));
@@ -1851,6 +1858,7 @@
       renderImageList();
       try {
         Object.assign(placeholder, await loadDriveImage(p.f.id, (p.f.name || '').replace(/\.[^.]+$/, ''), 2000), { loading: false, picked: true });
+        if (p.im.peopleText) Object.assign(placeholder, { body: p.im.body, face: p.im.face, parts: p.im.parts, aiFit: p.im.aiFit, aiWhy: p.im.aiWhy, peopleText: p.im.peopleText });
         ok++;
       } catch { state.images = state.images.filter((x) => x !== placeholder); }
       renderImageList();
@@ -2610,6 +2618,113 @@
   // Treat a reference as a photo pattern when its picture fills the whole design.
   const isPatternRef = () => true; // every reference design is followed as a pattern
 
+  // ---- Keep the whisper off Pujya Gurudevshri ------------------------------
+  // The AI marks each photo's person: im.body (head, body, shawl, hands) and im.face,
+  // as fractions of the photo. Colour skin checks miss faces in black-and-white or
+  // toned photos, so these boxes are the main guard; skin/edges are the fallback.
+  const imgDims = (im) => (im.photoLook ? { width: im.cw, height: im.ch } : im.img);
+  function subjectBoxes(im) {
+    if (!im) return null;
+    if (im.photoLook && im.src) { // a soft-focus / golden / twilight copy: same crop as its photo
+      const inner = subjectBoxes(im.src);
+      if (!inner) return null;
+      const m = (b) => { if (!b) return null; const r = mapCover(b, im.src.img, 0, 0, im.cw, im.ch, im.fit.ax, im.fit.ay); return { x: r.x / im.cw, y: r.y / im.ch, w: r.w / im.cw, h: r.h / im.ch }; };
+      return { body: m(inner.body), face: m(inner.face), parts: inner.parts.map(m) };
+    }
+    return im.body ? { body: im.body, face: im.face, parts: im.parts && im.parts.length ? im.parts : [im.body] } : null;
+  }
+  // Where a box of the image (fractions) lands on the canvas when drawn with drawCover.
+  function mapCover(b, img, x, y, w, h, ax = .5, ay = .5) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const scale = Math.max(w / iw, h / ih), sx = (iw - w / scale) * ax, sy = (ih - h / scale) * ay;
+    return { x: x + (b.x * iw - sx) * scale, y: y + (b.y * ih - sy) * scale, w: b.w * iw * scale, h: b.h * ih * scale };
+  }
+  // The person on the canvas (pixels), with a margin the whisper must keep clear of.
+  function avoidRects(im, x, y, w, h, ax, ay, W) {
+    const sb = subjectBoxes(im);
+    if (!sb || !sb.body) return [];
+    const dims = imgDims(im), pad = W * .035, out = [];
+    for (const [kind, b] of [...sb.parts.map((q) => ['body', q]), ['face', sb.face]]) {
+      if (!b || b.w <= 0 || b.h <= 0) continue;
+      const r = mapCover(b, dims, x, y, w, h, ax, ay), p = kind === 'face' ? pad * 1.6 : pad;
+      out.push({ kind, x: r.x - p, y: r.y - p, w: r.w + 2 * p, h: r.h + 2 * p, raw: r });
+    }
+    return out;
+  }
+  // Share of a rectangle that is inside the canvas (1 = fully visible).
+  const visibleShare = (r, W, H) => (r.w * r.h > 0 ? overlapArea(r, { x: 0, y: 0, w: W, h: H }) / (r.w * r.h) : 1);
+  // Largest rectangle inside `area` that touches none of `blocks` (all in pixels).
+  function freeTextBox(blocks, area, W, H, minW = .3, minH = .12) {
+    const G = 48, cw = W / G, ch = H / G, free = new Uint8Array(G * G);
+    for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+      const cell = { x: gx * cw, y: gy * ch, w: cw, h: ch };
+      const inside = cell.x >= area.x - 1 && cell.y >= area.y - 1 && cell.x + cw <= area.x + area.w + 1 && cell.y + ch <= area.y + area.h + 1;
+      free[gy * G + gx] = inside && !blocks.some((b) => overlapArea(cell, b) > 0) ? 1 : 0;
+    }
+    let best = null;
+    const col = new Uint8Array(G);
+    for (let y0 = 0; y0 < G; y0++) {
+      col.fill(1);
+      for (let y1 = y0; y1 < G; y1++) {
+        for (let x = 0; x < G; x++) col[x] &= free[y1 * G + x];
+        const h = (y1 - y0 + 1) * ch;
+        if (h < minH * H) continue;
+        for (let x = 0; x < G;) {
+          if (!col[x]) { x++; continue; }
+          let x1 = x;
+          while (x1 + 1 < G && col[x1 + 1]) x1++;
+          const w = (x1 - x + 1) * cw;
+          if (w >= minW * W) {
+            const score = Math.min(w, W * .84) * Math.min(h, H * .5) * (1 - y0 / G * .15);
+            if (!best || score > best.score) best = { score, x: x * cw, y: y0 * ch, w, h };
+          }
+          x = x1 + 1;
+        }
+      }
+    }
+    return best;
+  }
+  // Move a text box that would touch the person into the largest free space,
+  // keeping it as close to where the design wanted it as the space allows.
+  function relocateText(b, avoid, others, W, H) {
+    const m = W * .02;
+    const fb = freeTextBox([...avoid, ...others], { x: W * .055, y: W * .05, w: W * .89, h: H - W * .1 }, W, H, .26, .1);
+    if (!fb) return null;
+    const w = fb.w - 2 * m, h = Math.min(fb.h - 2 * m, Math.max(b.h, H * .32));
+    return { x: fb.x + m, y: clampN(b.y, fb.y + m, fb.y + fb.h - m - h), w, h, maxBottom: fb.y + fb.h - m };
+  }
+  const touches = (r, avoid) => avoid.some((a) => overlapArea(r, a) > 0);
+  // Bounding box of everything drawn on a transparent layer.
+  function alphaBox(l) {
+    const { width: w, height: h } = l, d = l.getContext('2d').getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (d[(y * w + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return x1 < 0 ? null : { x: x0 - 2, y: y0 - 2, w: x1 - x0 + 4, h: y1 - y0 + 4 };
+  }
+  // Draw a header / logo / label on its own layer; if it would touch the person, move it to
+  // the nearest free spot (clear of `blocks` too), or leave it out when `skip` is set.
+  function drawClear(ctx, W, H, avoid, blocks, draw, skip = false) {
+    if (!avoid.length) return { ret: draw(ctx), box: null };
+    const l = document.createElement('canvas'); l.width = W; l.height = H;
+    const ret = draw(l.getContext('2d'));
+    const bb = alphaBox(l);
+    if (!bb) return { ret, box: null };
+    let dx = 0, dy = 0;
+    if (touches(bb, avoid)) {
+      if (skip) return { ret, box: null };
+      const m = W * .03, step = W / 90, pad = W * .012, all = [...avoid, ...blocks];
+      let best = null;
+      for (let y = m; y + bb.h <= H - m; y += step) for (let x = m; x + bb.w <= W - m; x += step) {
+        const r = { x: x - pad, y: y - pad, w: bb.w + 2 * pad, h: bb.h + 2 * pad };
+        const cost = all.reduce((a, q) => a + overlapArea(r, q), 0) * 1e3 + Math.hypot(x - bb.x, y - bb.y);
+        if (!best || cost < best.cost) best = { cost, x, y };
+      }
+      if (best) { dx = best.x - bb.x; dy = best.y - bb.y; }
+    }
+    ctx.drawImage(l, dx, dy);
+    return { ret, box: { x: bb.x + dx, y: bb.y + dy, w: bb.w, h: bb.h } };
+  }
+
   // Where the picture is empty: edge detail + skin (faces, hands) per cell, so the
   // whisper never sits on a person.
   function sceneGrid(c) {
@@ -2632,7 +2747,9 @@
     }
     if (!n) return 1e9;
     const sd = Math.sqrt(Math.max(0, l2 / n - (l / n) ** 2));
-    return e / n + (sk / n) * 120 + sd * .12;
+    let pen = 0; // the AI-found person (sg.avoid, same pixels as box) is off-limits
+    for (const a of sg.avoid || []) pen += overlapArea(box, a) / Math.max(1, box.w * box.h) * (a.kind === 'face' ? 500 : 260);
+    return e / n + (sk / n) * 120 + sd * .12 + pen;
   }
 
   function findClearTextBox(sg, W, H, preferred = null) {
@@ -2778,7 +2895,8 @@
   // How well a photo suits the pattern: calm area for header + whisper on top,
   // the subject below. Also finds the best crop.
   function patternFit(im, pat, W, H) {
-    const key = `${pat.id}|${W}x${H}`;
+    const person = !!im.body;
+    const key = `${pat.id}|${W}x${H}|${person ? 'p' : ''}`;
     im._fit = im._fit || {};
     if (im._fit[key]) return im._fit[key];
     const img = im.img;
@@ -2788,7 +2906,7 @@
     const g = patGeom(pat, W, H);
     const zoneY1 = Math.min(.62, (g.textY + g.textMaxH * .8) / H);
     const scale = Math.max(W / iw, H / ih), sw = W / scale / iw, sh = H / scale / ih;
-    const axs = sw < .85 ? [.5, .3, .7] : [.5], ays = sh < .85 ? [0, .2, .4, .6] : [.5];
+    const axs = sw < .85 ? (person ? [.5, .3, .7, 0, 1] : [.5, .3, .7]) : [.5], ays = sh < .85 ? [0, .2, .4, .6] : [.5];
     let best = null;
     for (const ax of axs) for (const ay of ays) {
       const sx = (1 - sw) * ax, sy = (1 - sh) * ay;
@@ -2810,7 +2928,13 @@
       if (!zn) continue;
       ze /= zn; zl /= zn; re = rn ? re / rn : ze;
       const sd = Math.sqrt(Math.max(0, zl2 / zn - zl * zl));
-      const score = 10 - ze * .32 - sd * .025 + Math.min(3.5, Math.max(0, re - ze) * .14) - (zl > 225 ? 1.5 : 0) - (Math.min(iw, ih) < 700 ? 1.5 : 0) - Math.abs(ax - .5) * .6;
+      let score = 10 - ze * .32 - sd * .025 + Math.min(3.5, Math.max(0, re - ze) * .14) - (zl > 225 ? 1.5 : 0) - (Math.min(iw, ih) < 700 ? 1.5 : 0) - Math.abs(ax - .5) * .6;
+      if (person) { // the person found by the AI: keep the face whole, leave room for the whisper beside them
+        const av = avoidRects(im, 0, 0, W, H, ax, ay, W);
+        for (const a of av) if (a.kind === 'face' && visibleShare(a.raw, W, H) < .97) score -= 8;
+        const fb = freeTextBox(av, { x: W * .055, y: W * .05, w: W * .89, h: H - W * .1 }, W, H, .26, .1);
+        score += fb ? 2.5 * Math.min(1, fb.score / (W * H * .3)) - 1 : -4;
+      }
       if (!best || score > best.score) best = { ax, ay, score, lum: zl };
     }
     im._fit[key] = best || { ax: .5, ay: .5, score: 0, lum: 128 };
@@ -3364,12 +3488,12 @@
     } },
   ];
   function photoLook(pat, im, look, W, H) {
-    const key = `ph-${pat.id}-${im.id}-${look.id}-${W}x${H}`;
+    const key = `ph-${pat.id}-${im.id}-${look.id}-${W}x${H}${im.body ? '-p' : ''}`;
     pat._gen = pat._gen || {};
     if (pat._gen[key]) return pat._gen[key];
     const fit = patternFit(im, pat, W, H);
     let cv = null;
-    const out = { id: key, name: `${im.name} · ${look.name}`, gen: true, photoLook: true, kind: im.id, mood: look.id, base: fit.score - 1.5, inkDark: '#3a332d' };
+    const out = { id: key, name: `${im.name} · ${look.name}`, gen: true, photoLook: true, kind: im.id, mood: look.id, base: fit.score - 1.5, inkDark: '#3a332d', src: im, fit, cw: W, ch: H };
     Object.defineProperty(out, 'img', { get() {
       if (!cv) { cv = document.createElement('canvas'); cv.width = W; cv.height = H; look.draw(cv.getContext('2d'), im.img, W, H, fit); }
       return cv;
@@ -3434,8 +3558,11 @@
     }
 
     // 1b. keep the whisper off people: use the emptier column if the full width is busy
-    if (!own && !theme && !im.gen) {
+    const fit0 = own || theme || im.gen ? { ax: .5, ay: .5 } : patternFit(im, pat, W, H);
+    const avoid = own || theme ? [] : avoidRects(im, 0, 0, W, H, fit0.ax, fit0.ay, W);
+    if (!own && !theme && (!im.gen || avoid.length)) {
       const sg = sceneGrid(c), h = g.textMaxH * .8;
+      sg.avoid = avoid;
       const opts2 = [
         { x: g.textX, w: g.textW, bias: .8 },
         { x: W * .07, w: W * .43, bias: 1 },
@@ -3443,6 +3570,12 @@
       ].map((o) => ({ ...o, cost: zoneCost(sg, { x: o.x, y: g.textY, w: o.w, h }, W, H) * o.bias }));
       const best = opts2.reduce((a, b) => (b.cost < a.cost ? b : a));
       g.textX = best.x; g.textW = best.w;
+    }
+    let textBottom = null; // set when the whisper had to move beside the person
+    if (avoid.length && touches({ x: g.textX, y: g.textY, w: g.textW, h: g.textMaxH }, avoid)) {
+      const hb = { x: g.header.x - W * .02, y: 0, w: g.header.w + W * .04, h: g.header.y + g.header.h + W * .02 };
+      const nb = relocateText({ x: g.textX, y: g.textY, w: g.textW, h: g.textMaxH }, avoid, [hb], W, H);
+      if (nb) { g.textX = nb.x; g.textY = nb.y; g.textW = nb.w; g.textMaxH = nb.h; textBottom = nb.maxBottom; }
     }
 
     // 2. readable text: light ink with a gentle shade, or dark ink on very bright areas
@@ -3465,22 +3598,26 @@
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     }
 
-    // 4. header (cut from the reference, or drawn)
-    if (!own) {
-      if (pat.header) ctx.drawImage(inkLight === pat.headerLight ? pat.header : tintCanvas(pat.header, ink), g.header.x, g.header.y, g.header.w, g.header.h);
-      else drawPatternHeader(ctx, W, g, logo, brand, inkLight ? 'rgba(255,255,255,.92)' : rgba(ink, .85));
-    }
-
     // 5. whisper, key phrase in bold italic
     const lh = 1.22;
     const maxSize = Math.round(Math.min(W * .066, Math.max(W * .044, pat.lineH * W * pat.aspect)));
     let L = layoutRich(ctx, words, emph, pf, g.textW, g.textMaxH, maxSize, Math.round(W * .032), lh);
     let tw = g.textW;
-    if (!L.fits) { tw = W - 2 * g.textX; L = layoutRich(ctx, words, emph, pf, tw, g.textMaxH * 1.5, maxSize, Math.round(W * .026), lh); }
+    if (!L.fits && textBottom != null) L = layoutRich(ctx, words, emph, pf, tw, textBottom - g.textY, maxSize, Math.round(W * .02), lh); // stay beside the person: smaller text instead of wider
+    else if (!L.fits) { tw = W - 2 * g.textX; L = layoutRich(ctx, words, emph, pf, tw, g.textMaxH * 1.5, maxSize, Math.round(W * .026), lh); }
     ctx.fillStyle = ink;
     if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0012; }
     drawRich(ctx, L, g.textX, g.textY, tw, align, pf, lh);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+
+    // 4. header (cut from the reference, or drawn) — never on the person
+    if (!own) {
+      const wr = { x: g.textX - W * .02, y: g.textY - W * .02, w: tw + W * .04, h: L.lines.length * L.size * lh + W * .04 };
+      drawClear(ctx, W, H, avoid, [wr], (x) => {
+        if (pat.header) x.drawImage(inkLight === pat.headerLight ? pat.header : tintCanvas(pat.header, ink), g.header.x, g.header.y, g.header.w, g.header.h);
+        else drawPatternHeader(x, W, g, logo, brand, inkLight ? 'rgba(255,255,255,.92)' : rgba(ink, .85));
+      });
+    }
     return toJpeg(c);
   }
 
@@ -3571,15 +3708,13 @@
 
   function startStyleAnalysis(tpl) {
     tpl.aiState = 'reading';
-    tpl.specPromise = analyzeStyle(tpl).then(async (family) => {
-      tpl.family = family; tpl.spec = family.variations[0];
-      if (state.templates.includes(tpl)) setStatus('AI read the design — finding realistic backgrounds…');
-      await findScenePhotos(tpl).catch(() => { tpl.stock = []; });
+    tpl.specPromise = analyzeStyle(tpl).then((family) => {
+      tpl.family = family; tpl.spec = family.variations[0]; tpl.stock = [];
       tpl.aiState = 'done';
-      if (state.templates.includes(tpl)) setStatus(`AI designed ${family.variations.length} layouts in the style of "${tpl.name}" and ${tpl.stockRated ? 'picked' : 'found'} ${tpl.stock.length} realistic backgrounds (${[...new Set(tpl.stock.map((x) => x.name))].join(', ') || 'none'}).`);
+      if (state.templates.includes(tpl)) setStatus(`AI matched the reference layout "${tpl.name}" — applying it to your photos with 5 colour moods.`);
     }, (err) => {
       tpl.aiState = 'failed'; tpl.aiError = err.message;
-      if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the built-in pattern instead.`, true);
+      if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the template pattern instead.`, true);
     }).finally(() => { if (state.templates.includes(tpl)) renderTplList(); });
     return tpl.specPromise;
   }
@@ -3679,17 +3814,34 @@
   // Which crop of a photo keeps the whisper on calm space (sky, wall, blur) and off faces.
   const cropCache = new Map();
   function specCrops(im, sp, W, H) {
-    const key = `${im.id}|${sp.name}|${W}x${H}`;
+    const hasPerson = !!subjectBoxes(im);
+    const key = `${im.id}|${sp.name}|${W}x${H}|${hasPerson ? 'p' : ''}`;
     if (cropCache.has(key)) return cropCache.get(key);
     const sw = 96, sh = Math.max(8, Math.round(96 * H / W)), k = sw / W;
     const c = document.createElement('canvas'); c.width = sw; c.height = sh;
     const cx = c.getContext('2d', { willReadFrequently: true });
     const pa = specBox(sp.photo.area, W, H), wb = specBox(sp.whisper.box, W, H);
     const box = { x: wb.x * k, y: wb.y * k, w: wb.w * k, h: wb.h * k };
-    const out = [[.5, .5], [.5, .3], [.5, .72], [.25, .5], [.75, .5]].map(([ax, ay]) => {
+    const tries = [[.5, .5], [.5, .3], [.5, .72], [.25, .5], [.75, .5]];
+    if (hasPerson) tries.push([0, .5], [1, .5], [.5, 0], [.5, 1], [0, 0], [1, 0]);
+    const out = tries.map(([ax, ay]) => {
       cx.fillStyle = '#808080'; cx.fillRect(0, 0, sw, sh);
       drawCover(cx, im.img, pa.x * k, pa.y * k, pa.w * k, pa.h * k, ax, ay);
-      return { ax, ay, cost: zoneCost(sceneGrid(c), box, sw, sh) };
+      const sg = sceneGrid(c);
+      let cost;
+      if (hasPerson) {
+        sg.avoid = avoidRects(im, pa.x * k, pa.y * k, pa.w * k, pa.h * k, ax, ay, sw);
+        cost = zoneCost(sg, box, sw, sh);
+        for (const a of sg.avoid) { // never cut the face; keep most of the body in view
+          const vis = visibleShare(a.raw, sw, sh);
+          cost += a.kind === 'face' ? (vis < .97 ? 400 : 0) : (1 - vis) * 25;
+        }
+        if (touches(box, sg.avoid)) { // the whisper will move: prefer crops with a roomy free area
+          const fb = freeTextBox(sg.avoid, { x: sw * .055, y: sw * .05, w: sw * .89, h: sh - sw * .1 }, sw, sh, .26, .1);
+          cost += fb ? 25 - 40 * Math.min(1, fb.score / (sw * sh * .3)) : 200;
+        }
+      } else cost = zoneCost(sg, box, sw, sh);
+      return { ax, ay, cost };
     }).sort((a, b) => a.cost - b.cost);
     cropCache.set(key, out);
     return out;
@@ -3712,6 +3864,39 @@
     return out;
   }
 
+  const REFERENCE_COLOR_MOODS = [
+    { id: 'reference', hue: null, saturation: 1, lightness: 1 },
+    { id: 'golden', hue: 38, saturation: 1.18, lightness: 1.03 },
+    { id: 'dusk', hue: 332, saturation: 1.12, lightness: .94 },
+    { id: 'sage', hue: 145, saturation: .85, lightness: 1.02 },
+    { id: 'twilight', hue: 226, saturation: 1.08, lightness: .82 },
+  ];
+
+  function recolorReferenceSpec(sp, colorIndex) {
+    const mood = REFERENCE_COLOR_MOODS[colorIndex % REFERENCE_COLOR_MOODS.length] || REFERENCE_COLOR_MOODS[0];
+    if (mood.hue === null) return sp;
+    const out = JSON.parse(JSON.stringify(sp));
+    const recolor = (hex) => {
+      if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
+      const [h, s, l] = toHsl(hexRgb(hex));
+      return toHex(hslToRgb([towardHue(h, mood.hue, .32), Math.min(.85, s * mood.saturation), Math.min(.92, l * mood.lightness)]));
+    };
+    if (out.background) {
+      if (out.background.colors) out.background.colors = out.background.colors.map(recolor);
+      if (out.background_color) out.background_color = recolor(out.background_color);
+    }
+    for (const o of out.overlays || []) if (o.color) o.color = recolor(o.color);
+    for (const sh of out.shapes || []) { if (sh.color) sh.color = recolor(sh.color); if (sh.color2) sh.color2 = recolor(sh.color2); }
+    if (out.whisper) {
+      if (out.whisper.style && out.whisper.style.color) out.whisper.style.color = recolor(out.whisper.style.color);
+      if (out.whisper.emphasis_color) out.whisper.emphasis_color = recolor(out.whisper.emphasis_color);
+      if (out.whisper.panel_color) out.whisper.panel_color = recolor(out.whisper.panel_color);
+    }
+    if (out.header && out.header.style && out.header.style.color) out.header.style.color = recolor(out.header.style.color);
+    for (const lab of out.labels || []) if (lab.style && lab.style.color) lab.style.color = recolor(lab.style.color);
+    return out;
+  }
+
   async function renderSpec({ spec: sp, tpl, im, v, text, W, H, logo, brand }) {
     const ws = sp.whisper, st = ws.style, hd = sp.header;
     const styles = [st, { ...st, font_family: ws.emphasis_font_family, font_weight: ws.emphasis_weight, italic: true }, hd.style, ...(sp.labels || []).map((l) => l.style)];
@@ -3724,12 +3909,15 @@
     specBackground(ctx, sp.background, sp.background_color, W, H, 11 + v.c * 97 + (sp.name || '').length);
     const ph = sp.photo, pa = specBox(ph.area, W, H);
     const withPhoto = sp.uses_photo !== false && im && im.img;
+    let avoid = [];
     if (ph.shape === 'circle') { const d = Math.min(pa.w, pa.h); pa.x += (pa.w - d) / 2; pa.y += (pa.h - d) / 2; pa.w = pa.h = d; }
     if (withPhoto && pa.w > 2 && pa.h > 2) {
       ctx.save(); shapePath(ctx, pa, ph.shape, ph.shape === 'rounded' ? (ph.corner_radius || .03) * W : 0); ctx.clip();
       ctx.filter = `brightness(${clampN(ph.brightness, .2, 3)}) contrast(${clampN(ph.contrast, .2, 3)}) saturate(${1 + (clampN(ph.saturation, 0, 3) - 1) * .5}) sepia(${clampN(ph.sepia, 0, 1) * .4}) blur(${clampN(ph.blur, 0, .05) * W}px)`;
-      const crops = specCrops(im, sp, W, H), { ax, ay } = crops[v.c % Math.min(3, crops.length)]; // calmest crops first
+      const crops = specCrops(im, sp, W, H), ok = crops.filter((q) => q.cost < crops[0].cost + 30); // calmest crops first, never one that cuts the face
+      const { ax, ay } = ok[v.c % Math.min(3, ok.length)];
       drawCover(ctx, im.img, pa.x, pa.y, pa.w, pa.h, ax, ay);
+      avoid = avoidRects(im, pa.x, pa.y, pa.w, pa.h, ax, ay, W);
       ctx.filter = 'none';
       if (ph.tint_opacity > 0 && ph.tint_blend !== 'color') {
         ctx.globalCompositeOperation = ph.tint_blend === 'normal' ? 'source-over' : ph.tint_blend;
@@ -3741,6 +3929,13 @@
     }
 
     // 2. overlays (washes, gradients, vignettes, panels) in paint order
+    // Keep the reference's folded-page print texture on every photo and colour mood.
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = .48;
+    ctx.drawImage(paperTexture(W, H), 0, 0);
+    ctx.restore();
+
     for (const o of sp.overlays || []) {
       const r = specBox(o.area, W, H), a = clampN(o.opacity, 0, 1);
       if (a <= 0 || r.w <= 0 || r.h <= 0) continue;
@@ -3812,8 +4007,21 @@
     }
     const target = clampN(st.size, .015, .2) * W;
     ctx.letterSpacing = `${(st.letter_spacing || 0) * target}px`;
-    let L = layoutRich(ctx, words, emph, pf, b.w, b.h * 1.25, Math.round(target * 1.1), Math.round(Math.max(W * .018, target * .45)), lh);
-    if (!L.fits) L = layoutRich(ctx, words, emph, pf, b.w, H - b.y - W * .04, Math.round(target), Math.round(W * .016), lh); // longer whisper: grow downward
+    const lay = (bottom) => {
+      let r = layoutRich(ctx, words, emph, pf, b.w, b.h * (bottom ? 1 : 1.25), Math.round(target * 1.1), Math.round(Math.max(W * .018, target * .45)), lh);
+      if (!r.fits) r = layoutRich(ctx, words, emph, pf, b.w, (bottom || H - W * .04) - b.y, Math.round(target), Math.round(W * .016), lh); // longer whisper: grow downward
+      return r;
+    };
+    let L = lay(null);
+    if (avoid.length && touches({ x: b.x, y: b.y, w: b.w, h: Math.max(b.h, L.lines.length * L.size * lh) }, avoid)) {
+      // the whisper would sit on Pujya Gurudevshri: move it to the free space beside/above him
+      const others = [];
+      if (hd.show) others.push(specBox(hd.box, W, H));
+      if (hd.logo !== 'none') others.push(specBox(hd.logo_box, W, H));
+      for (const lab of sp.labels || []) others.push(specBox(lab.box, W, H));
+      const nb = relocateText(b, avoid, others.map((r) => ({ x: r.x - W * .015, y: r.y - W * .015, w: r.w + W * .03, h: r.h + W * .03 })), W, H);
+      if (nb) { b = { x: nb.x, y: nb.y, w: nb.w, h: nb.h }; L = lay(nb.maxBottom); }
+    }
     const th = L.lines.length * L.size * lh;
     let ty = ws.vertical === 'middle' ? b.y + (b.h - th) / 2 : ws.vertical === 'bottom' ? b.y + b.h - th : b.y;
     ty = clampN(ty, W * .02, H - th - W * .02);
@@ -3832,13 +4040,14 @@
         ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
       }
     }
-    if (ws.quote_marks) {
+    const placed = [{ x: b.x - W * .02, y: ty - W * .02, w: b.w + W * .04, h: th + W * .04 }]; // header/labels keep clear of the whisper
+    if (ws.quote_marks) drawClear(ctx, W, H, avoid, [], (ctx) => {
       ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = ws.emphasis_color && ws.emphasis !== 'none' ? specColor(ws.emphasis_color) : ink;
       ctx.font = `700 ${L.size * 3}px "${ws.emphasis_font_family || st.font_family}"`; ctx.textBaseline = 'top';
       ctx.textAlign = ws.align === 'center' ? 'center' : ws.align === 'right' ? 'right' : 'left';
       ctx.fillText('“', ws.align === 'center' ? b.x + b.w / 2 : ws.align === 'right' ? b.x + b.w : b.x, Math.max(0, ty - L.size * 2.1));
       ctx.restore();
-    }
+    }, true); // a quote mark that would sit on the person is left out
     ctx.fillStyle = ink;
     if (ws.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0015; }
     drawRich(ctx, L, b.x, ty, b.w, ws.align, pf, lh, o);
@@ -3846,7 +4055,7 @@
     ctx.letterSpacing = '0px';
 
     // 5. header: your header text in the template's header style, plus a logo
-    if (hd.show) {
+    if (hd.show) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => {
       specLine(ctx, brand, specBox(hd.box, W, H), hd.align, hd.style, W);
       if (hd.logo !== 'none') {
         const lb = specBox(hd.logo_box, W, H);
@@ -3858,11 +4067,50 @@
           ctx.drawImage(mark, lb.x + (lb.w - mw * k) / 2, lb.y + (lb.h - mh * k) / 2, mw * k, mh * k);
         }
       }
-    }
+    }).box || placed[0]);
 
-    // 6. fixed labels copied from the template (attribution, website, handle)
-    for (const lab of sp.labels || []) specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W);
+    // 6. fixed labels copied from the template (attribution, website, handle) — never on the person
+    for (const lab of sp.labels || []) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
     return toJpeg(c);
+  }
+
+  // Ask the AI where the person is in each photo (face + whole body) and how well the
+  // photo suits this whisper. Returns an error message, or null when all went well.
+  async function analyzePeople(ims, text, onProgress) {
+    const todo = ims.filter((im) => im && im.img && !im.gen && !im.stock && !im.own && im.peopleText !== text);
+    if (!todo.length || location.protocol === 'file:') return null;
+    const batches = [];
+    for (let i = 0; i < todo.length; i += 8) batches.push(todo.slice(i, i + 8));
+    let done = 0, failed = null;
+    const box = (b) => {
+      if (!b || !(b.w > .01) || !(b.h > .01)) return null;
+      const x = clampN(b.x, 0, 1), y = clampN(b.y, 0, 1);
+      return { x, y, w: clampN(b.w, 0, 1 - x), h: clampN(b.h, 0, 1 - y) };
+    };
+    await pool(batches, 2, async (batch) => {
+      if (failed) return;
+      try {
+        const res = await fetch('/api/find-people', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, photos: batch.map((im) => thumbB64(im.img, 512)) }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `AI answered ${res.status}`);
+        for (const r of data.photos || []) {
+          const im = batch[Math.round(r.photo) - 1];
+          if (!im) continue;
+          const face = r.has_person ? box(r.face) : null, parts = r.has_person ? (r.parts || []).map(box).filter(Boolean) : [];
+          if (face) parts.push(face);
+          im.face = face;
+          im.parts = parts;
+          im.body = parts.length ? unionBox(parts) : null; // whole person (for crops and checks)
+          im.aiFit = clampN(r.whisper_fit, 0, 10);
+          im.aiWhy = r.reason;
+          im.peopleText = text;
+          im._fit = null; // crops are chosen again with the person known
+        }
+      } catch (e) { failed = e.message; }
+      done += batch.length;
+      if (onProgress) onProgress(done, todo.length);
+    });
+    return failed;
   }
 
   // Score a photo for the pattern (used to auto-pick photos from a Drive folder).
@@ -3870,6 +4118,7 @@
     const [W, H] = $('#sizeSelect').value.split('x').map(Number);
     const ref = state.templates.find((t) => t.on && isPatternRef(t));
     let s = patternFit(im, ref ? patternOf(ref) : DEFAULT_PATTERN, W, H).score;
+    if (im.aiFit != null) s += (im.aiFit - 5) * 1.2; // suits this whisper, with room beside the person
     const tw = new Set((text.toLowerCase().match(/\p{L}{4,}/gu) || []));
     for (const w of (name || '').toLowerCase().match(/\p{L}{4,}/gu) || []) if (tw.has(w)) s += 1.5;
     return s;
@@ -4040,6 +4289,7 @@
 
     // 2. text on the emptiest part — top, bottom, left or right — never on a face
     const sg = sceneGrid(c);
+    sg.avoid = avoidRects(im, 0, 0, W, H, fit.ax, fit.ay, W);
     const zones = [
       { id: 'top', box: { x: W * .06, y: H * .1, w: W * .88, h: H * .38 }, bias: .92 },
       { id: 'top-left', box: { x: W * .06, y: H * .12, w: W * .42, h: H * .28 }, bias: 1 },
@@ -4052,14 +4302,24 @@
     ];
     const zone = style.zone || zones.map((z) => ({ id: z.id, cost: zoneCost(sg, z.box, W, H) * z.bias })).reduce((a, b) => (b.cost < a.cost ? b : a)).id;
     const side = zone === 'left' || zone === 'right';
-    const tw = side ? W * .4 : W * (style.align === 'center' ? .8 : style.width || .72);
-    const tx = zone === 'left' ? W * .08 : zone === 'right' ? W * .53 : style.align === 'center' ? (W - tw) / 2 : W * .09;
+    let tw = side ? W * .4 : W * (style.align === 'center' ? .8 : style.width || .72);
+    let tx = zone === 'left' ? W * .08 : zone === 'right' ? W * .53 : style.align === 'center' ? (W - tw) / 2 : W * .09;
     const lh = style.lh || 1.2;
     const maxSize = Math.round(W * style.max * (side ? .8 : 1));
     let L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .5 : .34), maxSize, Math.round(W * .028), lh);
     if (!L.fits) L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .62 : .48), maxSize, Math.round(W * .022), lh);
-    const th = L.lines.length * L.size * lh;
-    const ty = side ? Math.max(H * (style.top || .18), (H - th) / 2) : zone === 'top' ? H * (style.top || .18) : H * .85 - th;
+    let th = L.lines.length * L.size * lh;
+    let ty = side ? Math.max(H * (style.top || .18), (H - th) / 2) : zone === 'top' ? H * (style.top || .18) : H * .85 - th;
+    if (sg.avoid.length && touches({ x: tx, y: ty, w: tw, h: th }, sg.avoid)) { // would sit on the person: move beside/above him
+      const nb = relocateText({ x: tx, y: ty, w: tw, h: th }, sg.avoid, [], W, H);
+      if (nb) {
+        tx = nb.x; tw = nb.w;
+        L = layoutRich(ctx, words, emph, pf, tw, nb.h, maxSize, Math.round(W * .028), lh);
+        if (!L.fits) L = layoutRich(ctx, words, emph, pf, tw, nb.maxBottom - nb.y, maxSize, Math.round(W * .02), lh);
+        th = L.lines.length * L.size * lh;
+        ty = clampN(nb.y, nb.y, nb.maxBottom - th);
+      }
+    }
     const lum = regionLum(c, { x: tx, y: ty, w: tw, h: th });
     const edgeLum = regionLum(c, { x: 0, y: zone === 'top' ? H * .85 : 0, w: W, h: H * .15 });
     const P = patPalette(pat);
@@ -4069,7 +4329,7 @@
     const acc = light ? lighten(P.accent, .35) : darken(P.accent, .4);
     d.accentHex = toHex(acc); d.accent = d.accentHex;
     if (style.id === 'glass') { d.snapshot = document.createElement('canvas'); d.snapshot.width = W; d.snapshot.height = H; d.snapshot.getContext('2d').drawImage(c, 0, 0); }
-    const over = style.decorate ? style.decorate(ctx, d) || {} : {};
+    const over = !style.decorate ? {} : style.id === 'quote' ? drawClear(ctx, W, H, sg.avoid, [], (x) => style.decorate(x, d), true).ret || {} : style.decorate(ctx, d) || {}; // a quote mark on the person is left out
     const ink = over.ink || d.ink, shadow = over.shadow !== undefined ? over.shadow : relLum(hexRgb(ink)) > .5;
     d.ink = ink;
 
@@ -4083,8 +4343,9 @@
     drawRich(ctx, L, tx, ty, tw, style.align, pf, lh, o);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-    // 4. header text + your logo
-    if (style.brand) style.brand(ctx, d);
+    // 4. header text + your logo — never on the person
+    const wr = d.card || { x: tx - W * .03, y: ty - W * .03, w: tw + W * .06, h: th + W * .06 };
+    if (style.brand) drawClear(ctx, W, H, sg.avoid, [wr], (x) => style.brand(x, d));
     return toJpeg(c);
   }
 
@@ -4128,17 +4389,28 @@
         for (const mood of BG_MOODS) sources.push({ kind: 'pattern', pat, im: genBackground(pat, kind, mood, W, H), extra: images.length > 0 });
       }
     }
-    // references the AI has read: its design ideas instead of the built-in pattern
+    // Keep the exact AI-matched reference layout. Use uploaded photos first, then
+    // the reference photo and locally generated backgrounds — the template pattern
+    // is applied in every case; no alternate reference layout is used.
     const designed = new Set(pats.filter((p) => p.ref && p.ref.family));
     if (!designed.size) return sources;
     const out = sources.filter((s) => !(s.kind === 'pattern' && designed.has(s.pat)));
     for (const pat of designed) {
-      const found = [...images, ...(pat.ref.stock || [])];
-      const fallbackPhotos = found.length ? found : BG_KINDS.filter((k) => k.id !== 'dreamy').slice(0, 3).map((k) => genBackground(pat, k, BG_MOODS[0], W, H));
-      pat.ref.family.variations.forEach((raw, idx) => {
-        const spec = photoOnly(raw);
-        for (const im of fallbackPhotos) out.push({ kind: 'pattern', pat, spec, idx, im });
-      });
+      const own = pat.ref && refBackground(pat.ref);
+      const fallbacks = [];
+      for (const im of images) {
+        fallbacks.push(im);
+        for (const look of PHOTO_LOOKS) fallbacks.push(photoLook(pat, im, look, W, H));
+      }
+      if (!images.length && own) fallbacks.push(own);
+      if (!fallbacks.length) fallbacks.push({ id: `template-${pat.ref.id}`, name: pat.ref.name, img: pat.ref.img, own: true });
+      for (const kind of BG_KINDS) {
+        if (kind.id === 'dreamy' && !pat.ref) continue;
+        for (const mood of BG_MOODS) fallbacks.push(genBackground(pat, kind, mood, W, H));
+      }
+      const raw = pat.ref.family.variations[0];
+      const spec = photoOnly(raw);
+      for (const im of fallbacks) out.push({ kind: 'pattern', pat, spec, idx: 0, im });
     }
     return out;
   }
@@ -4208,13 +4480,15 @@
 
   function sourceScore(src, textLen) {
     if (src.kind === 'tpl') return { score: 13, cat: `tpl-${src.tpl.id}` }; // your own templates come first
-    if (src.kind === 'pattern' && src.spec) { // your template's own layout on every photo first, other layouts after
+    if (src.kind === 'pattern' && src.spec) { // exact template layout on photos and generated backgrounds
       let score = src.idx === 0 ? 16 : 8;
       if (src.spec.uses_photo) {
         const [W, H] = $('#sizeSelect').value.split('x').map(Number);
-        score -= src.im.gen ? 4 : Math.min(3, specCrops(src.im, src.spec, W, H)[0].cost / 12);
+        score -= src.im.gen ? 2 : Math.min(3, specCrops(src.im, src.spec, W, H)[0].cost / 12);
         if (!src.im.stock && !src.im.gen) score += 1; // your own photos lead
         if (src.im.aiScore) score += (src.im.aiScore - 7) * .6; // the AI's favourite backgrounds first
+        const fitOf = src.im.photoLook ? src.im.src.aiFit : src.im.aiFit;
+        if (fitOf != null) score += (fitOf - 6) * .8; // photos that suit this whisper first
       }
       return { score, cat: src.idx === 0 ? `ai-template:${src.im.id}` : src.spec.uses_photo ? 'ai-photo' : 'ai-design', lid: src.idx === 0 && !src.im.none ? `ai0:${src.im.id}` : `ai${src.idx}`, theme: src.im.none ? null : src.im.id };
     }
@@ -4227,7 +4501,7 @@
     if (src.kind === 'pattern') {
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       if (src.im.gen) return { score: src.im.photoLook ? src.im.base + 2 : src.im.base - (src.extra ? 5 : 0), cat: `pattern-${src.pat.id}`, lid: src.im.kind, theme: src.im.mood }; // vary scene/photo, colour mood and reference
-      const score = src.im.own ? 14 : src.theme ? 4 + src.theme.base * .5 : patternFit(src.im, src.pat, W, H).score + 4; // your photos lead
+      const score = (src.im.own ? 14 : src.theme ? 4 + src.theme.base * .5 : patternFit(src.im, src.pat, W, H).score + 4) + (src.im.aiFit != null ? (src.im.aiFit - 6) * .8 : 0); // your photos lead
       return { score, cat: 'pattern', lid: src.im.id, theme: src.pat.id };
     }
     if (src.kind === 'text') return { score: src.tl.base + (src.theme ? src.theme.base - 7 : 0), cat: src.tl.cat, theme: src.theme && src.theme.id, lid: src.tl.id };
@@ -4294,9 +4568,10 @@
     if (src.kind === 'pattern' && src.spec) {
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       const st = src.spec.whisper.style;
+      const variantSpec = recolorReferenceSpec(src.spec, v.c);
       return {
         src, text, font: { weight: st.font_weight, family: st.font_family },
-        run: () => renderSpec({ spec: src.spec, tpl: src.pat.ref, im: src.im, v, text, W, H, logo, brand }),
+        run: () => renderSpec({ spec: variantSpec, tpl: src.pat.ref, im: src.im, v, text, W, H, logo, brand }),
         name: `${base}_${slug(src.spec.name || src.pat.name)}_${tag}${src.im.none ? '' : `_${slug(src.im.name)}`}`,
         label: { layout: `${src.spec.name || 'AI design'}${src.idx === 0 ? ' · your template' : ''}`, style: src.im.none ? `${st.font_family} · ${src.spec.background ? src.spec.background.type : ''}` : `${src.im.name}${src.im.credit ? ` · photo: ${src.im.credit}` : ''} · ${st.font_family}` },
       };
@@ -4348,7 +4623,7 @@
       dims = [emphasisOptions(parseWhisper(text)).length, src.im.gen ? 1 : PATTERN_TONES.length, 1];
       id = srcId(src);
     } else if (src.kind === 'pattern') {
-      dims = [emphasisOptions(parseWhisper(text)).length * 2, src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length, PATTERN_FONTS.length];
+      dims = [emphasisOptions(parseWhisper(text)).length * 2, src.spec ? 5 : (src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length), src.spec ? 1 : PATTERN_FONTS.length];
       id = srcId(src);
     } else if (src.kind === 'text') {
       const p = src.tpl ? src.tpl.palette : src.theme ? { colors: [0, 1], fonts: src.theme.fonts } : photoPalette(src.im);
@@ -4408,19 +4683,19 @@
       busyGen = false; $('#startBtn').disabled = false;
     }
 
-    // Each real background photo is used once per whisper: when they run out, find new ones.
+    // Find Pujya Gurudevshri in every photo so the whisper never covers his face or body.
+    if (images.some((im) => im.peopleText !== text)) {
+      busyGen = true; $('#startBtn').disabled = true;
+      const err = await analyzePeople(images, text, (n, t) => setStatus(`AI is finding Pujya Gurudevshri in the photos ${n} / ${t}…`));
+      busyGen = false; $('#startBtn').disabled = false;
+      if (err) setStatus(`AI could not check the photos (${err}) — using the built-in check instead.`, true);
+    }
+
+    // Reference-mode uses only the uploaded photos (or the cleaned reference photo).
     if (!state.usedBg.has(text)) state.usedBg.set(text, new Set());
     const usedBg = state.usedBg.get(text);
     const onePhoto = (s) => s.kind === 'pattern' && s.spec && !s.im.gen;
     const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
-    for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
-      const unused = [...images, ...(t.stock || [])].filter((im) => !usedBg.has(im.id)).length;
-      if (unused >= BATCH || (t.photoPage || 1) >= 8) continue;
-      busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
-      setStatus('Finding new backgrounds you have not used yet…');
-      for (let tries = 0; tries < 2 && (t.photoPage || 1) < 8; tries++) if (await findScenePhotos(t, true).catch(() => 0)) break;
-      busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
-    }
 
     const groups = rankSources(currentSources(images), text);
     const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));

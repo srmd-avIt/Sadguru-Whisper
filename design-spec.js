@@ -175,13 +175,13 @@ async function geminiJSON(images, prompt, Schema) {
   throw last;
 }
 
-async function claudeJSON(images, prompt, Schema) {
+async function claudeJSON(images, prompt, Schema, effort = 'high') {
   client ??= new Anthropic();
   // long structured answers: stream so the request never times out
   const response = await client.messages.stream({
     model: 'claude-opus-5-5',
     max_tokens: 64000,
-    output_config: { effort: 'high', format: zodOutputFormat(Schema) },
+    output_config: { effort, format: zodOutputFormat(Schema) },
     messages: [{
       role: 'user',
       content: [
@@ -196,10 +196,10 @@ async function claudeJSON(images, prompt, Schema) {
 }
 
 // Claude when it is set up and has credits; otherwise Gemini's free tier.
-async function askAI(images, prompt, Schema) {
+async function askAI(images, prompt, Schema, effort) {
   const hasClaude = !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
   if (hasClaude) {
-    try { return await claudeJSON(images, prompt, Schema); } catch (err) {
+    try { return await claudeJSON(images, prompt, Schema, effort); } catch (err) {
       if (!process.env.GEMINI_API_KEY) throw err;
       console.warn('Claude unavailable, using Gemini:', explainError(err).error);
     }
@@ -221,6 +221,31 @@ Score every candidate 0-10 for how well it would work as the full background of 
 Be strict: a real designer would only use the best ones. Return a rating for every photo number.`;
 export function ratePhotos(template, photos) {
   return askAI([{ ...template, label: 'TEMPLATE:' }, ...photos.map((p, i) => ({ ...p, label: `Photo ${i + 1}:` }))], RATE_PROMPT, Ratings);
+}
+
+// The AI finds the person (Pujya Gurudevshri) in each photo — face and whole body — so the
+// whisper is never written over them, and scores how well each photo suits the whisper.
+const People = z.object({
+  photos: z.array(z.object({
+    photo: z.number().describe('photo number as labelled'),
+    has_person: z.boolean(),
+    face: Box.describe('the main face: forehead to chin, ear to ear; {x:0,y:0,w:0,h:0} if no face'),
+    parts: z.array(Box).describe('2-6 TIGHT boxes that together cover every person completely: head with hair, neck, torso, each arm/hand, shawl/clothes, anything held. Empty if no person'),
+    whisper_fit: z.number().describe('0-10: how well this photo suits the whisper (mood, gesture, expression, setting) AND leaves calm empty space beside/above the person for the text'),
+    reason: z.string().describe('a few words'),
+  })),
+});
+const PEOPLE_PROMPT = (text) => `These numbered photos will be backgrounds of a quote post. The quote (the "whisper") is:
+"${text.replace(/\s+/g, ' ').slice(0, 600)}"
+
+For EVERY photo:
+1. Find the person/people. Measure on a 0-1000 grid (0 = left/top edge, 1000 = right/bottom edge of THAT photo), then divide by 1000 to give fractions.
+   - "face": the main face only.
+   - "parts": 2-6 tight boxes that together cover EVERY person completely — head with hair, neck, torso, arms and hands, shawl and clothes, anything they hold. Use several tight boxes rather than one big box, so the empty space around the person (e.g. beside the head, above a shoulder) stays free. Nothing that belongs to a person may be left uncovered: the quote must never touch them.
+2. Score "whisper_fit" 0-10: 9-10 when the expression, gesture, mood and setting fit the meaning of the whisper AND there is clear calm space (wall, sky, blur, plain background) beside or above the person where several lines of text can sit without touching them. 0-3 when the person fills almost the whole frame, the photo is blurry, cluttered, has text/watermarks, or the mood does not fit.
+Return an entry for every photo number.`;
+export function findPeople(text, photos) {
+  return askAI(photos.map((p, i) => ({ ...p, label: `Photo ${i + 1}:` })), PEOPLE_PROMPT(text), People, 'low');
 }
 
 // Turn SDK errors into a short message for the page.

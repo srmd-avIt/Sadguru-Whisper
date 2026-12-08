@@ -40,6 +40,14 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
    - **A Drive folder link** (`drive.google.com/drive/folders/…`): every photo in the folder is checked
      and only the best-suited ones are added (choose best 5 / 8 / 12 / 20 / all). A photo suits the
      pattern when it has calm space at the top for the header + whisper and its subject lower down.
+   - **Photos of Pujya Gurudevshri**: the AI finds him in every photo (face + head, body, shawl, hands as a few
+     tight boxes) and scores how well each photo suits *this* whisper (mood, expression, free space beside him).
+     The best-suited photos are picked, the crop never cuts his face, and the whisper is always placed in free
+     space beside or above him — never on his face or body. If a design's text box would touch him, the text
+     moves to the largest free area and its size adjusts to fit. The same goes for **all other text**: the header
+     ("SADGURU WHISPERS" + logo) and labels (attribution, website, handle) move to the nearest free spot if
+     they would touch him, and a decorative quote mark is left out rather than drawn on him (`drawClear()`). (Code: `/api/find-people`, `analyzePeople()`,
+     `relocateText()` in `public/app.js`.)
 3. **Reference designs → Add reference**: upload one or more finished posts (e.g. your Sadguru Whispers
    posts). Every idea then follows that **pattern** — no other layouts:
    full-bleed photo with a soft matte look and folded-paper texture, the header (logo + "SADGURU
