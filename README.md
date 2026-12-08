@@ -14,6 +14,17 @@ ANTHROPIC_API_KEY=sk-ant-...  # optional, used first when the account has credit
 ```
 Open http://localhost:3000 (needs Node 18+).
 
+## Host on Vercel
+The page is served from `public/`; all `/api/*` routes run in one Vercel function (`api/index.js` →
+`api-core.js`, the same code `server.js` uses locally). Settings are in `vercel.json` (AI calls may take up to 5 min).
+```
+npx vercel login
+npx vercel --prod
+```
+Then in the Vercel project → Settings → Environment Variables add `GEMINI_API_KEY` (and `ANTHROPIC_API_KEY` if
+used) and deploy again. `.env` is never uploaded (`.vercelignore`). Note: anyone with the link can use the app,
+and its AI calls use your keys.
+
 ## AI designer
 When you add a reference design, an AI art director reads it — Claude (claude-opus-5-5) if your Anthropic
 account has credits, otherwise Google Gemini 3.5 Flash on its free tier (retried automatically when busy).
@@ -38,8 +49,10 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
    (otherwise the key phrase is picked automatically, e.g. "*silent ambassador of dharma.*").
 2. (Optional) Add photos — upload/drag-drop, or paste Google Drive links (shared as "Anyone with the link").
    - **A Drive folder link** (`drive.google.com/drive/folders/…`): every photo in the folder is checked
-     and only the best-suited ones are added (choose best 5 / 8 / 12 / 20 / all). A photo suits the
-     pattern when it has calm space at the top for the header + whisper and its subject lower down.
+     and **only the photos that suit the whisper are used** (AI score ≥ 6/10 — e.g. 2 of 5); the other designs
+     use the reference's own backgrounds. "Up to 5 / 8 / 12 / 20 / all that suit" caps how many are used.
+     Change the whisper and press Generate: the folder is checked again for the new whisper.
+     (Without a whisper or without AI, the best N by calm space are used.)
    - **Photos of Pujya Gurudevshri**: the AI finds him in every photo (face + head, body, shawl, hands as a few
      tight boxes) and scores how well each photo suits *this* whisper (mood, expression, free space beside him).
      The best-suited photos are picked, the crop never cuts his face, and the whisper is always placed in free

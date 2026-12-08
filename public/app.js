@@ -1704,7 +1704,7 @@
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
-  const state = { images: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0, usedBg: new Map() };
+  const state = { images: [], folders: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0, usedBg: new Map() };
   const $ = (s) => document.querySelector(s);
   const el = (tag, props = {}, children = []) => {
     const n = Object.assign(document.createElement(tag), props);
@@ -1775,11 +1775,16 @@
     const list = $('#imageList');
     list.replaceChildren();
     state.images.forEach((im) => {
+      if (im.off) return; // a folder photo that does not suit the current whisper
       if (im.loading) { list.append(el('div', { className: 'thumb loading', textContent: 'Loading…' })); return; }
       const btn = iconBtn('icon-btn', 'x', '', 'Remove image');
-      btn.onclick = () => { state.images = state.images.filter((x) => x !== im); renderImageList(); };
+      btn.onclick = () => {
+        state.images = state.images.filter((x) => x !== im);
+        if (im.folder) for (const c of im.folder.cands) if (c.full === im) { c.full = null; c.removed = true; im.folder.cands = im.folder.cands.filter((x) => x !== c); }
+        renderImageList();
+      };
       const kids = [el('img', { src: im.src }), btn];
-      if (im.picked) kids.push(el('span', { className: 'pick-badge', textContent: 'Best pick', title: 'Auto-picked from the Drive folder' }));
+      if (im.picked) kids.push(el('span', { className: 'pick-badge', textContent: im.aiFit != null ? `Suits ${Math.round(im.aiFit)}/10` : 'Best pick', title: im.aiWhy || 'Auto-picked from the Drive folder' }));
       list.append(el('div', { className: 'thumb', title: im.name }, kids));
     });
   }
@@ -1819,8 +1824,10 @@
     return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src) };
   }
 
-  // A whole Drive folder: check every photo with a small preview, then load
-  // only the ones that suit the pattern best (in full quality).
+  // A whole Drive folder: every photo is checked with a small preview and kept as a
+  // candidate. Only the ones the AI finds suitable for the current whisper are loaded
+  // and used (see syncFolders) — e.g. 2 of 5. Other designs use the reference's backgrounds.
+  const FIT_MIN = 6; // AI score (0-10) a folder photo needs to be used for a whisper
   async function addDriveFolder(fid) {
     setStatus('Reading the Google Drive folder…');
     const res = await fetch(`/api/drive-folder?id=${encodeURIComponent(fid)}`);
@@ -1829,41 +1836,69 @@
     const files = data.files.filter((f) => !/\.(pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|mp4|mov|avi|mkv|mp3|wav|psd|ai|svg|json|html?)$/i.test(f.name || ''));
     if (!files.length) throw new Error('No photos found in that folder.');
     const text = $('#whisper').value;
-    const scored = [];
+    const cands = [];
     let done = 0;
     await pool(files, 6, async (f) => {
       try {
         const im = await loadDriveImage(f.id, f.name, 360);
-        scored.push({ f, im, score: photoPickScore(im, f.name, text) });
+        cands.push({ f, im, score: photoPickScore(im, f.name, text) });
         URL.revokeObjectURL(im.src);
       } catch { /* not an image or not shared */ }
       setStatus(`Checking folder photos ${++done} / ${files.length}…`);
     });
-    if (!scored.length) throw new Error('Could not open the photos in that folder.');
-    if (text.trim()) { // the AI finds Pujya Gurudevshri in each photo and picks the ones that suit this whisper
-      scored.sort((p, q) => q.score - p.score);
-      const look = scored.slice(0, 48);
-      const err = await analyzePeople(look.map((p) => p.im), text.trim(), (n, t) => setStatus(`AI is choosing the photos that suit this whisper ${n} / ${t}…`));
-      if (err) console.warn('find-people:', err);
-      for (const p of look) p.score = photoPickScore(p.im, p.f.name, text);
+    if (!cands.length) throw new Error('Could not open the photos in that folder.');
+    cands.sort((p, q) => q.score - p.score);
+    let folder = state.folders.find((x) => x.fid === fid);
+    if (!folder) state.folders.push(folder = { fid, cands: [] });
+    folder.cands = cands.slice(0, 48); // the AI looks at the 48 most promising photos
+    folder.text = null;
+    const r = await syncFolder(folder, text.trim());
+    return { ...r, total: files.length };
+  }
+
+  // Use only the folder photos that suit this whisper: ask the AI (once per whisper), load the
+  // suitable ones in full quality, and set aside the rest. Without a whisper or AI: the best N.
+  async function syncFolder(folder, text) {
+    const want = $('#pickCount').value, cap = want === 'all' ? Infinity : Number(want);
+    if (folder.text === text && folder.cap === cap) return folder.result;
+    folder.cap = cap;
+    let chosen, err = null;
+    if (text) {
+      err = await analyzePeople(folder.cands.map((c) => c.im), text, (n, t) => setStatus(`AI is checking which photos suit this whisper ${n} / ${t}…`));
+      for (const c of folder.cands) c.score = photoPickScore(c.im, c.f.name, text);
     }
-    scored.sort((p, q) => q.score - p.score);
-    const want = $('#pickCount').value;
-    const pick = want === 'all' ? scored : scored.slice(0, Number(want));
-    let ok = 0;
-    for (const [n, p] of pick.entries()) {
-      setStatus(`Loading the best photos ${n + 1} / ${pick.length}…`);
+    if (text && !err) chosen = folder.cands.filter((c) => c.im.aiFit >= FIT_MIN).sort((p, q) => q.score - p.score).slice(0, cap);
+    else chosen = [...folder.cands].sort((p, q) => q.score - p.score).slice(0, cap); // no whisper yet / AI unavailable
+    const keep = new Set(chosen);
+    for (const c of folder.cands) if (c.full) c.full.off = !keep.has(c);
+    let n = 0;
+    for (const c of chosen) {
+      n++;
+      if (c.full) continue;
+      setStatus(`Loading the suitable photos ${n} / ${chosen.length}…`);
       const placeholder = { loading: true };
       state.images.push(placeholder);
       renderImageList();
       try {
-        Object.assign(placeholder, await loadDriveImage(p.f.id, (p.f.name || '').replace(/\.[^.]+$/, ''), 2000), { loading: false, picked: true });
-        if (p.im.peopleText) Object.assign(placeholder, { body: p.im.body, face: p.im.face, parts: p.im.parts, aiFit: p.im.aiFit, aiWhy: p.im.aiWhy, peopleText: p.im.peopleText });
-        ok++;
+        Object.assign(placeholder, await loadDriveImage(c.f.id, (c.f.name || '').replace(/\.[^.]+$/, ''), 2000), { loading: false, picked: true, folder });
+        c.full = placeholder;
       } catch { state.images = state.images.filter((x) => x !== placeholder); }
       renderImageList();
     }
-    return { ok, total: files.length };
+    for (const c of chosen) if (c.full && c.im.peopleText) Object.assign(c.full, { body: c.im.body, face: c.im.face, parts: c.im.parts, aiFit: c.im.aiFit, aiWhy: c.im.aiWhy, peopleText: c.im.peopleText });
+    renderImageList();
+    folder.text = err ? null : text; // try the AI again next time if it failed
+    folder.result = { ok: chosen.filter((c) => c.full).length, checked: folder.cands.length, byAI: !!text && !err, err };
+    return folder.result;
+  }
+  // Re-check every folder for the current whisper (Generate calls this).
+  async function syncFolders(text) {
+    const notes = [];
+    for (const f of state.folders) {
+      const r = await syncFolder(f, text);
+      if (r.byAI) notes.push(r.ok ? `${r.ok} of ${r.checked} folder photos suit this whisper` : `none of the ${r.checked} folder photos suit this whisper — using other backgrounds`);
+    }
+    return notes;
   }
 
   let driveBusy = null;
@@ -1871,6 +1906,9 @@
     if (!driveBusy) driveBusy = addDriveLinks().finally(() => { driveBusy = null; });
     return driveBusy;
   }
+  const folderNote = (r) => (r.byAI
+    ? (r.ok ? `${r.ok} of ${r.total} folder photos suit this whisper` : `none of the ${r.total} folder photos suit this whisper — other backgrounds will be used`)
+    : `picked the ${r.ok} best of ${r.total} photos in the folder${r.err ? ` (AI unavailable: ${r.err})` : ' — write the whisper first to pick by suitability'}`);
   async function addDriveLinks() {
     const links = $('#driveLinks').value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
     if (!links.length) return setStatus('Paste a Google Drive folder link or file links.', true);
@@ -1882,12 +1920,12 @@
     for (const link of links) {
       const fid = folderId(link);
       if (fid) {
-        try { const r = await addDriveFolder(fid); ok += r.ok; notes.push(`picked the ${r.ok} best of ${r.total} photos in the folder`); } catch (e) { failed.push(e.message); }
+        try { const r = await addDriveFolder(fid); ok += r.ok; notes.push(folderNote(r)); } catch (e) { failed.push(e.message); }
         continue;
       }
       const mf = maybeFolder(link);
       if (mf) {
-        try { const r = await addDriveFolder(mf); ok += r.ok; notes.push(`picked the ${r.ok} best of ${r.total} photos in the folder`); continue; } catch { /* not a folder → try as a single file */ }
+        try { const r = await addDriveFolder(mf); ok += r.ok; notes.push(folderNote(r)); continue; } catch { /* not a folder → try as a single file */ }
       }
       const id = driveId(link);
       if (!id) { failed.push(link); continue; }
@@ -4673,8 +4711,14 @@
       if ($('#driveLinks').value.trim() === before.trim() && !state.images.some((i) => !i.loading)) return; // nothing could be added; the error is shown
     }
     const text = $('#whisper').value.trim();
-    const images = state.images.filter((i) => !i.loading);
     if (!text) return setStatus('Please write the whisper first.', true);
+    let folderNotes = [];
+    if (state.folders.length) { // folder photos: only the ones that suit this whisper
+      busyGen = true; $('#startBtn').disabled = true;
+      folderNotes = await syncFolders(text);
+      busyGen = false; $('#startBtn').disabled = false;
+    }
+    const images = state.images.filter((i) => !i.loading && !i.off);
     const reading = state.templates.filter((t) => t.on && t.aiState === 'reading');
     if (reading.length) {
       busyGen = true; $('#startBtn').disabled = true;
@@ -4759,9 +4803,9 @@
       freshBg.add(s.im.id); return true; // count each unused photo once
     }).length, 0);
     updateMoreLabel(left);
-    setStatus(mode === 'new'
+    setStatus((folderNotes.length ? `${folderNotes.join('; ')}. ` : '') + (mode === 'new'
       ? (firstBatch ? `Showing the ${jobs.length} best-matching design${jobs.length > 1 ? 's' : ''}.` : `Added ${jobs.length} more design${jobs.length > 1 ? 's' : ''}.`) + (left ? ` Press "More ideas" for ${left} more design${left > 1 ? 's' : ''}.` : ' Press "More ideas" for fresh variations.')
-      : `Created ${jobs.length} new variation${jobs.length > 1 ? 's' : ''} of the best layouts.`);
+      : `Created ${jobs.length} new variation${jobs.length > 1 ? 's' : ''} of the best layouts.`));
     busyGen = false;
     $('#startBtn').disabled = false;
     $('#moreIdeas').disabled = false;
