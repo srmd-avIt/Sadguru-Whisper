@@ -76,6 +76,9 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
      golden hour, dusk, mist, twilight);
    - with no photos, also the reference's own photo with the old quote removed.
    When photos are added they lead; the painted backgrounds are mixed in after them.
+   With an AI-read reference, **realistic photo backgrounds** (free CC0 photos for the scenes the AI suggested)
+   are used too, after your suitable Drive photos — always in the template's style (its photo grade and the
+   folded-paper texture). When they run out, new ones are found.
    (Reading the reference downloads a ~10 MB text reader the first time; it needs internet.)
    References are **not saved**: adding a new reference replaces the old one, and they are gone after a reload.
    **No fixed layouts are used.** Without a reference, ideas mix 8 design styles — centred serif,

@@ -3746,10 +3746,14 @@
 
   function startStyleAnalysis(tpl) {
     tpl.aiState = 'reading';
-    tpl.specPromise = analyzeStyle(tpl).then((family) => {
-      tpl.family = family; tpl.spec = family.variations[0]; tpl.stock = [];
+    tpl.specPromise = analyzeStyle(tpl).then(async (family) => {
+      tpl.family = family; tpl.spec = family.variations[0];
+      // realistic photo backgrounds (free CC0 photos) for the scenes the AI suggested; the
+      // template's style — its photo grade and folded-paper texture — is applied to them too
+      if (state.templates.includes(tpl)) setStatus('AI read the design — finding realistic backgrounds…');
+      await findScenePhotos(tpl).catch(() => { tpl.stock = []; });
       tpl.aiState = 'done';
-      if (state.templates.includes(tpl)) setStatus(`AI matched the reference layout "${tpl.name}" — applying it to your photos with 5 colour moods.`);
+      if (state.templates.includes(tpl)) setStatus(`AI matched the reference layout "${tpl.name}" and ${tpl.stockRated ? 'picked' : 'found'} ${tpl.stock.length} realistic backgrounds (${[...new Set(tpl.stock.map((x) => x.name))].join(', ') || 'none'}) — the template style is applied to your photos and to these.`);
     }, (err) => {
       tpl.aiState = 'failed'; tpl.aiError = err.message;
       if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the template pattern instead.`, true);
@@ -4440,6 +4444,7 @@
         fallbacks.push(im);
         for (const look of PHOTO_LOOKS) fallbacks.push(photoLook(pat, im, look, W, H));
       }
+      for (const im of pat.ref.stock || []) fallbacks.push(im); // realistic photos, in the template's style
       if (!images.length && own) fallbacks.push(own);
       if (!fallbacks.length) fallbacks.push({ id: `template-${pat.ref.id}`, name: pat.ref.name, img: pat.ref.img, own: true });
       for (const kind of BG_KINDS) {
@@ -4740,6 +4745,15 @@
     const usedBg = state.usedBg.get(text);
     const onePhoto = (s) => s.kind === 'pattern' && s.spec && !s.im.gen;
     const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
+    // Each realistic photo is used once per whisper: when they run out, find new ones.
+    for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
+      const unused = [...images, ...(t.stock || [])].filter((im) => !usedBg.has(im.id)).length;
+      if (unused >= BATCH || (t.photoPage || 1) >= 8) continue;
+      busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
+      setStatus('Finding new realistic backgrounds you have not used yet…');
+      for (let tries = 0; tries < 2 && (t.photoPage || 1) < 8; tries++) if (await findScenePhotos(t, true).catch(() => 0)) break;
+      busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
+    }
 
     const groups = rankSources(currentSources(images), text);
     const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));
