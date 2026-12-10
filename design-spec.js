@@ -219,8 +219,19 @@ Score every candidate 0-10 for how well it would work as the full background of 
 - 9-10: beautiful, realistic, calm photograph that matches the series mood, with clear empty space (sky, water, mist, wall, blur) where the quote and header go (same place as in the template).
 - 0-3: drawings, paintings, scans, old/damaged photos, borders/frames, text or watermarks, people, vehicles, busy cluttered scenes, ugly or dull pictures.
 Be strict: a real designer would only use the best ones. Return a rating for every photo number.`;
-export function ratePhotos(template, photos) {
-  return askAI([{ ...template, label: 'TEMPLATE:' }, ...photos.map((p, i) => ({ ...p, label: `Photo ${i + 1}:` }))], RATE_PROMPT, Ratings);
+// No reference: the series look is soft, realistic nature photography (frosted flowers, peaks above clouds,
+// sunflower fields at sunset, low sun over a field) with a gentle film grain.
+const NATURE_PROMPT = `The numbered images are candidate background photos for spiritual quote posts ("Sadguru Whispers").
+The series look: soft, calm, REALISTIC nature photography with a gentle film feel — e.g. flowers seen through frosted glass, mountain peaks rising above clouds, a sunflower field at golden sunset, low sun with lens flare over a field, misty lakes, dew, soft sky.
+Score every candidate 0-10 for how well it would work as the full background of such a post (a logo and header sit at the top centre, the quote over a calm area):
+- 9-10: beautiful, realistic, serene nature photograph with soft light and clear calm space (sky, mist, water, blur) for text.
+- 0-3: drawings, paintings, scans, old/damaged photos, borders/frames, text or watermarks, people, animals close-up, buildings, vehicles, busy cluttered or harsh scenes, dull or ugly pictures.
+- At most 5: macro close-ups or patterns that fill the whole frame with detail and bright colour, leaving no calm area where white or dark text would read easily.
+Be strict: a real designer would only use the best ones. Return a rating for every photo number.`;
+export function ratePhotos(template, photos, whisper) {
+  const list = photos.map((p, i) => ({ ...p, label: `Photo ${i + 1}:` }));
+  if (!template) return askAI(list, NATURE_PROMPT + (whisper ? `\n\nThe quote on this post is: "${whisper}"\nGive the highest scores to photos whose scene and mood express the MEANING of this quote (e.g. light/awakening → sunrise, peace/stillness → still water or mist, love/devotion → soft flowers, journey/path → a path or road, vastness/soul → sky above clouds or mountains). A beautiful photo that does not suit the quote scores at most 6.` : ''), Ratings);
+  return askAI([{ ...template, label: 'TEMPLATE:' }, ...list], RATE_PROMPT, Ratings);
 }
 
 // The AI finds the person (Pujya Gurudevshri) in each photo — face and whole body — so the

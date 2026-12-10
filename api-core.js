@@ -152,12 +152,12 @@ async function route(req, res, url) {
     let body = '';
     try {
       for await (const chunk of req) { body += chunk; if (body.length > 20e6) return send(413, { error: 'Too large' }); }
-      const { template, photos } = JSON.parse(body);
+      const { template, photos, whisper } = JSON.parse(body);
       const ok = (im) => im && typeof im.data === 'string' && /^image\/(jpeg|png|webp)$/.test(im.mediaType);
-      if (!ok(template) || !Array.isArray(photos) || !photos.length || photos.length > 40 || !photos.every(ok)) return send(400, { error: 'Send { template, photos: [{ data, mediaType }] }' });
+      if ((template != null && !ok(template)) || !Array.isArray(photos) || !photos.length || photos.length > 40 || !photos.every(ok)) return send(400, { error: 'Send { template?, photos: [{ data, mediaType }] }' });
       let mod;
       try { mod = await import('./design-spec.js'); } catch { return send(503, { error: 'AI is not installed. Run "npm install" and restart.' }); }
-      try { return send(200, await mod.ratePhotos(template, photos)); } catch (err) {
+      try { return send(200, await mod.ratePhotos(template, photos, typeof whisper === 'string' ? whisper.slice(0, 600) : '')); } catch (err) {
         console.error('rate-photos:', err && err.message);
         const { status, error } = mod.explainError(err);
         return send(status, { error });

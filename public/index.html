@@ -6,7 +6,7 @@
   <title>Sadguru Whispers Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&family=Lora:ital,wght@0,400;0,500;1,500&family=Playfair+Display:ital,wght@0,400;0,500;1,500&family=Lato:wght@300&family=Inter:wght@400;500;600;700&family=Josefin+Sans:ital,wght@0,300;1,700&family=Jost:ital,wght@0,300;0,600;1,600&family=Poppins:ital,wght@0,300;0,400;0,600;1,600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,600&family=Lora:ital,wght@0,400;0,500;1,500&family=Playfair+Display:ital,wght@0,400;0,500;1,500&family=Lato:wght@300&family=Inter:wght@400;500;600;700&family=Josefin+Sans:ital,wght@0,300;1,700&family=Jost:ital,wght@0,300;0,600;1,600&family=Poppins:ital,wght@0,300;0,400;0,500;0,600;1,600&family=Open+Sans:wght@400;600&display=swap" rel="stylesheet" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5aa6'/%3E%3Cpath d='M16 4c3 4 4.8 6.4 4.8 9.3a4.8 4.8 0 0 1-9.6 0C11.2 10.4 13 8 16 4z' fill='%23fbbf24'/%3E%3Cpath d='M5.5 19h21c0 4.2-4.7 7.6-10.5 7.6S5.5 23.2 5.5 19z' fill='white'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -84,8 +84,9 @@
           <input type="file" id="tplInput" accept="image/*" multiple hidden />
         </div>
         <div id="tplList" class="tpl-list">
-          <p class="hint">Add a finished post as a reference. Every idea follows its pattern. A new reference replaces the old one, and references are not saved after you close the page.</p>
+          <p class="hint">Add one or more finished posts as references (select several files at once to mix designs). Every reference design is used, each with its own header and logo. A new upload replaces the earlier references, and references are not saved after you close the page.</p>
         </div>
+        <p class="hint" id="libNote">Style library: your monthly posts folder on Google Drive. A reference is matched to its month, and that month's designs are mixed into the ideas. <button class="btn secondary small" id="libChange" type="button">Change folder</button></p>
         <p class="auto-note"><span data-icon="sparkles"></span><span><b>Reference-first generation.</b> With a reference, the app keeps the same template layout and applies only the 5 colour moods to your photo. Without a reference, ideas mix 8 design styles (centred serif, glass card, bold statement, accent bar, quote mark, highlighter, thin frame, underlined) with different images — your photos, soft-focus / golden / twilight versions, and realistic painted backgrounds. With a reference ticked, ideas follow its pattern. Tip: wrap words in *stars* to choose the highlighted phrase.</span></p>
       </section>
 

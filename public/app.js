@@ -652,6 +652,412 @@
     ctx.drawImage(logo, x, y, w, h);
   }
 
+  // Fixed header on EVERY idea: logo centred at the top, "S A D G U R U  W H I S P E R S"
+  // under it in Poppins. Same place and size on every image (fractions of the width).
+  const HEADER = { top: .04, logoH: .075, logoMaxW: .34, gap: .024, size: .021, spacing: .62, font: 'Poppins, "Open Sans", sans-serif', weight: 400 };
+  // ---------------------------------------------------------------------------
+  // Reference branding. Each idea keeps the logo (with "Shrimad Rajchandra Mission
+  // Dharampur") and the header text of the reference it was made from — both cut out of
+  // that reference exactly as they are, and put in the same place (top, bottom, left,
+  // right — wherever the reference has them). public/logo.png only helps find the logo.
+  // ---------------------------------------------------------------------------
+
+  // Cut the marks (letters, logo) out of one area of an image, without its old background.
+  function cutMarks(img, box) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const s = Math.min(1, 1600 / iw);
+    const m = .04, rx = clamp01(box.x - m), ry = clamp01(box.y - m);
+    const rw = clamp01(box.x + box.w + m) - rx, rh = clamp01(box.y + box.h + m) - ry;
+    const w = Math.max(8, Math.round(rw * iw * s)), h = Math.max(8, Math.round(rh * ih * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, rx * iw, ry * ih, rw * iw, rh * ih, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data;
+    const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
+    const bx = bc.getContext('2d', { willReadFrequently: true });
+    bx.drawImage(c, 0, 0); bx.filter = `blur(${Math.max(4, Math.round(iw * s / 45))}px)`; bx.drawImage(c, 0, 0);
+    const bp = bx.getImageData(0, 0, w, h).data;
+    const diff = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) diff[i] = Math.hypot(px[i * 4] - bp[i * 4], px[i * 4 + 1] - bp[i * 4 + 1], px[i * 4 + 2] - bp[i * 4 + 2]);
+    const X0 = Math.max(0, Math.round((box.x - rx) * iw * s)), Y0 = Math.max(0, Math.round((box.y - ry) * ih * s));
+    const X1 = Math.min(w - 1, Math.round((box.x + box.w - rx) * iw * s)), Y1 = Math.min(h - 1, Math.round((box.y + box.h - ry) * ih * s));
+    const OW = X1 - X0 + 1, OH = Y1 - Y0 + 1;
+    if (OW < 4 || OH < 4) return null;
+    const o = document.createElement('canvas'); o.width = OW; o.height = OH;
+    const ox = o.getContext('2d');
+    const od = ox.createImageData(OW, OH);
+    // marks are lighter than what is behind them (or darker, or clearly more colourful)
+    const lumAt = (d, i) => .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2];
+    const satAt = (d, i) => { const r = d[i * 4], g = d[i * 4 + 1], bb = d[i * 4 + 2], mx = Math.max(r, g, bb); return mx ? (mx - Math.min(r, g, bb)) / mx : 0; };
+    let pos = 0, neg = 0;
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const i = y * w + x, dl = lumAt(px, i) - lumAt(bp, i); if (dl > 40) pos++; else if (dl < -40) neg++; }
+    const sign = pos >= neg ? 1 : -1;
+    const dL = new Float32Array(OW * OH);
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) {
+      const i = (y + Y0) * w + x + X0;
+      const colourful = satAt(px, i) - satAt(bp, i) > .22 ? diff[i] * .9 : 0;
+      dL[y * OW + x] = Math.max(sign * (lumAt(px, i) - lumAt(bp, i)), colourful);
+    }
+    const T = 14, keep = new Uint8Array(OW * OH), seen = new Uint8Array(OW * OH);
+    for (let i0 = 0; i0 < OW * OH; i0++) { // whole marks only: soft cloud/leaf texture is dropped
+      if (seen[i0] || dL[i0] <= T) continue;
+      const comp = [i0]; seen[i0] = 1;
+      let peak = 0;
+      for (let k = 0; k < comp.length; k++) {
+        const i = comp[k], x = i % OW, y = (i / OW) | 0;
+        peak = Math.max(peak, dL[i]);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+          const nx = x + dx, ny = y + dy, j = ny * OW + nx;
+          if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && !seen[j] && dL[j] > T) { seen[j] = 1; comp.push(j); }
+        }
+      }
+      if (peak > 45) for (const i of comp) keep[i] = 1;
+    }
+    const R = 3;
+    let wsum = 0;
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) {
+      const k = y * OW + x, j = k * 4;
+      if (!keep[k]) continue;
+      let mx = 0, mi = k;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        const nx = x + dx, ny = y + dy, n = ny * OW + nx;
+        if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && keep[n] && dL[n] > mx) { mx = dL[n]; mi = n; }
+      }
+      const al = Math.min(1, Math.max(0, (dL[k] - T) / (Math.max(45, mx * .9) - T)));
+      const src = al > .75 ? k : mi, si = ((src / OW | 0) + Y0) * w + (src % OW) + X0;
+      od.data[j] = px[si * 4]; od.data[j + 1] = px[si * 4 + 1]; od.data[j + 2] = px[si * 4 + 2]; od.data[j + 3] = Math.round(al * 255);
+      wsum += al;
+    }
+    if (wsum < 20) return null;
+    ox.putImageData(od, 0, 0);
+    return { canvas: o, light: sign > 0 }; // light = lighter than what was behind it
+  }
+
+  // Where the logo and the header text are in a reference (cached per reference).
+  function brandLayout(tpl, logoImg) {
+    const key = `${logoImg ? logoImg.src || 'logo' : '-'}|${tpl.family ? 'ai' : ''}|${(tpl.erase || []).length}`;
+    if (tpl._brand && tpl._brand.key === key) return tpl._brand;
+    const img = tpl.img, iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const s = Math.min(1, 800 / iw), w = Math.round(iw * s), h = Math.round(ih * s);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(img, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data;
+    cx.filter = `blur(${Math.max(3, Math.round(w / 60))}px)`; cx.drawImage(c, 0, 0); cx.filter = 'none';
+    const bp = cx.getImageData(0, 0, w, h).data;
+    const diff = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) diff[i] = Math.hypot(px[i * 4] - bp[i * 4], px[i * 4 + 1] - bp[i * 4 + 1], px[i * 4 + 2] - bp[i * 4 + 2]);
+    // fine grid of cells that hold crisp marks
+    const cs = Math.max(2, Math.round(w / 200)), gw = Math.ceil(w / cs), gh = Math.ceil(h / cs);
+    const cell = new Uint8Array(gw * gh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (diff[y * w + x] > 45) cell[((y / cs) | 0) * gw + ((x / cs) | 0)]++;
+    for (let i = 0; i < cell.length; i++) cell[i] = cell[i] >= 2 ? 1 : 0;
+    const groups = (dx, dy) => { // marks close together → one box (word, line, logo)
+      const seen = new Uint8Array(gw * gh), out = [];
+      for (let i0 = 0; i0 < gw * gh; i0++) {
+        if (!cell[i0] || seen[i0]) continue;
+        const q = [i0]; seen[i0] = 1;
+        let x0 = gw, y0 = gh, x1 = 0, y1 = 0;
+        for (let k = 0; k < q.length; k++) {
+          const gx = q[k] % gw, gy = (q[k] / gw) | 0;
+          x0 = Math.min(x0, gx); x1 = Math.max(x1, gx); y0 = Math.min(y0, gy); y1 = Math.max(y1, gy);
+          for (let yy = Math.max(0, gy - dy); yy <= Math.min(gh - 1, gy + dy); yy++) for (let xx = Math.max(0, gx - dx); xx <= Math.min(gw - 1, gx + dx); xx++) {
+            const j = yy * gw + xx;
+            if (cell[j] && !seen[j]) { seen[j] = 1; q.push(j); }
+          }
+        }
+        out.push({ x: x0 * cs / w, y: y0 * cs / h, w: (x1 - x0 + 1) * cs / w, h: (y1 - y0 + 1) * cs / h });
+      }
+      return out;
+    };
+    const whisper = (tpl.erase || []).filter((e) => e.w > .2 && e.y + e.h / 2 > .12 && e.y + e.h / 2 < .88); // the old quote is not branding (erased marks at the very top or bottom edge can be the logo)
+    const cand = [...groups(3, 1), ...groups(7, 2)].filter((b) => b.w > .03 && b.w < .7 && b.h > .006 && b.h < .2
+      && !whisper.some((e) => overlapArea(b, e) > b.w * b.h * .3));
+    const ai = tpl.family && tpl.family.variations[0].header;
+    // logo: the box whose marks have the shape of the mission logo (dark or white version)
+    let logo = null;
+    if (logoImg) {
+      const la = (logoImg.naturalWidth || logoImg.width) / (logoImg.naturalHeight || logoImg.height);
+      const TW = 48, TH = Math.max(6, Math.round(TW / la));
+      const tc = document.createElement('canvas'); tc.width = TW; tc.height = TH;
+      const tcx = tc.getContext('2d', { willReadFrequently: true });
+      tcx.drawImage(logoImg, 0, 0, TW, TH);
+      const td = tcx.getImageData(0, 0, TW, TH).data, tA = new Float32Array(TW * TH);
+      for (let i = 0; i < TW * TH; i++) tA[i] = td[i * 4 + 3];
+      const ncc = (b) => {
+        const v = new Float32Array(TW * TH);
+        for (let ty = 0; ty < TH; ty++) for (let tx = 0; tx < TW; tx++) {
+          const X0 = Math.floor((b.x + b.w * tx / TW) * w), X1 = Math.max(X0 + 1, Math.floor((b.x + b.w * (tx + 1) / TW) * w));
+          const Y0 = Math.floor((b.y + b.h * ty / TH) * h), Y1 = Math.max(Y0 + 1, Math.floor((b.y + b.h * (ty + 1) / TH) * h));
+          let sum = 0, n = 0;
+          for (let y = Y0; y < Math.min(h, Y1); y++) for (let x = X0; x < Math.min(w, X1); x++) { sum += diff[y * w + x]; n++; }
+          v[ty * TW + tx] = n ? sum / n : 0;
+        }
+        let ma = 0, mb = 0;
+        for (let i = 0; i < v.length; i++) { ma += tA[i]; mb += v[i]; }
+        ma /= v.length; mb /= v.length;
+        let num = 0, da = 0, db = 0;
+        for (let i = 0; i < v.length; i++) { const p = tA[i] - ma, q = v[i] - mb; num += p * q; da += p * p; db += q * q; }
+        return da && db ? num / Math.sqrt(da * db) : 0;
+      };
+      let best = null;
+      for (const b of cand) {
+        const ar = (b.w * iw) / (b.h * ih);
+        const sc = ncc(b) - .35 * Math.abs(Math.log(ar / la));
+        if (!best || sc > best.sc) best = { b, sc };
+      }
+      if (best && best.sc > .3) logo = best.b;
+    }
+    if (!logo && ai && ai.logo !== 'none' && ai.logo_box && ai.logo_box.w > .02) logo = ai.logo_box;
+    // header text: a thin line of letters near the top (or bottom), not the logo or the quote
+    const thin = cand.filter((b) => (b.w * iw) / (b.h * ih) > 5 && b.h < .06 && (b.y + b.h < .3 || b.y > .7)
+      && !(logo && overlapArea(b, logo) > b.w * b.h * .1));
+    let title = null;
+    if (ai && ai.show && ai.box && ai.box.w > .03) { // the AI read where it is: take the boxes there
+      const hits = thin.filter((b) => overlapArea(b, ai.box) > b.w * b.h * .3);
+      title = hits.length ? unionBox(hits) : null;
+    }
+    if (!title && thin.length) {
+      const top = thin.filter((b) => b.y + b.h < .3), pool = top.length ? top : thin;
+      const first = pool.reduce((a2, b) => ((top.length ? b.y < a2.y : b.y > a2.y) ? b : a2));
+      const row = pool.filter((b) => Math.abs(b.y + b.h / 2 - (first.y + first.h / 2)) < .02);
+      const line = [first]; // the whole line: every word next to it on the same row
+      for (let grew = true; grew;) {
+        grew = false;
+        const u = unionBox(line);
+        for (const b of row) if (!line.includes(b) && b.x < u.x + u.w + .12 && b.x + b.w > u.x - .12) { line.push(b); grew = true; }
+      }
+      title = unionBox(line);
+    }
+    const pad = (b, p) => clipBox({ x: b.x - p, y: b.y - p * iw / ih, w: b.w + 2 * p, h: b.h + 2 * p * iw / ih });
+    const out = { key, title: null, logo: null };
+    if (title) { const tb = pad(title, .012), cut = cutMarks(img, tb); if (cut) out.title = { box: tb, ...cut }; }
+    if (logo) { const lb = pad(logo, .012), cut = cutMarks(img, lb); if (cut) out.logo = { box: lb, ...cut, isLogo: true }; }
+    tpl._brand = out;
+    return out;
+  }
+
+  // The logo with its lettering in another colour (the flame keeps its colours).
+  function recolourLogo(logo, color) {
+    logo._recol ||= {};
+    if (logo._recol[color]) return logo._recol[color];
+    const [cr, cg, cb] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    const lw = logo.naturalWidth || logo.width, lh = logo.naturalHeight || logo.height;
+    const c = document.createElement('canvas'); c.width = lw; c.height = lh;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(logo, 0, 0);
+    const d = x.getImageData(0, 0, lw, lh);
+    const col = new Uint32Array(lw);
+    for (let yy = 0; yy < lh; yy++) for (let xx = 0; xx < lw; xx++) if (d.data[(yy * lw + xx) * 4 + 3] > 40) col[xx]++;
+    let start = 0; while (start < lw && !col[start]) start++;
+    let flameEnd = Math.round(lw * .22), gap = 0; // the flame ends at the first clear gap
+    for (let xx = start; xx < lw * .45; xx++) { if (!col[xx]) { if (++gap >= lw * .015) { flameEnd = xx; break; } } else gap = 0; }
+    if (lw / lh < 2.5) flameEnd = 0; // logo stacked above its text: recolour all of it
+    for (let yy = 0; yy < lh; yy++) for (let xx = flameEnd; xx < lw; xx++) { const i = (yy * lw + xx) * 4; d.data[i] = cr; d.data[i + 1] = cg; d.data[i + 2] = cb; }
+    x.putImageData(d, 0, 0);
+    return (logo._recol[color] = c);
+  }
+
+  // A box of the reference → pixels on a W×H idea. Things at the top keep their distance
+  // from the top, things at the bottom from the bottom (so portrait/story sizes work too).
+  function placeMark(b, ref, W, H) {
+    const k = (ref.img.naturalHeight || ref.img.height) / (ref.img.naturalWidth || ref.img.width);
+    const y = b.y + b.h / 2 < .5 ? W * b.y * k : H - W * (1 - b.y) * k;
+    return { x: b.x * W, y, w: b.w * W, h: b.h * k * W };
+  }
+  // A cut-out exactly as it is — unless it would get lost on this photo (white lettering on a
+  // bright sky, dark lettering on a dark photo): then the same letters in a readable colour.
+  function drawCut(ctx, cut, b) {
+    const lum = regionLum(ctx.canvas, b);
+    const lost = cut.light ? lum > 160 : lum < 95;
+    if (!lost) { ctx.drawImage(cut.canvas, b.x, b.y, b.w, b.h); return; }
+    const col = cut.light ? '#3b3330' : '#ffffff';
+    const alt = cut.isLogo ? recolourLogo(cut.canvas, col) : (cut._tint ||= tintCanvas(cut.canvas, col));
+    ctx.save(); ctx.globalAlpha = .92; ctx.drawImage(alt, b.x, b.y, b.w, b.h); ctx.restore();
+  }
+  // Where the marks really are inside a cut-out (tight box, 0-1) and their colours: the
+  // lettering colour (right part of a logo) and the overall colour.
+  function cutInfo(cut) {
+    if (cut._info) return cut._info;
+    const c = cut.canvas, w = c.width, h = c.height, d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 70) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) return (cut._info = null);
+    const avg = (fromX) => { let r = 0, g = 0, b = 0, n = 0; for (let y = y0; y <= y1; y++) for (let x = Math.max(x0, fromX); x <= x1; x++) { const i = (y * w + x) * 4; if (d[i + 3] > 170) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } } return n ? [r / n, g / n, b / n] : null; };
+    const all = avg(x0);
+    return (cut._info = { x: x0 / w, y: y0 / h, w: (x1 - x0 + 1) / w, h: (y1 - y0 + 1) / h, color: all, letters: avg(Math.round(x0 + (x1 - x0) * .32)) || all });
+  }
+  // The colour the marks keep, unless it would get lost on this photo: then a readable shade
+  // of the photo's own hue (deep on light areas, pale on dark ones).
+  function markColor(ctx, r, rgb) {
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(ctx.canvas, Math.max(0, r.x), Math.max(0, r.y), Math.max(1, r.w), Math.max(1, r.h), 0, 0, 16, 16);
+    const d = x.getImageData(0, 0, 16, 16).data, bg = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) { bg[0] += d[i]; bg[1] += d[i + 1]; bg[2] += d[i + 2]; }
+    bg.forEach((v, k) => { bg[k] = v / 256; });
+    if (contrast(rgb, bg) >= 2.4) return toHex(rgb);
+    const wantLight = relLum(bg) < .35, [h, sat] = toHsl(bg.map(Math.round)), sx = Math.max(.16, Math.min(.4, sat * .6 + .12));
+    let l = wantLight ? .93 : .24, out = hslToRgb([h, sx, l]);
+    while (contrast(out, bg) < 4.5 && l > .06 && l < .99) { l += wantLight ? .015 : -.02; out = hslToRgb([h, sx, l]); }
+    return toHex(contrast(out, bg) < 3.6 ? (wantLight ? [255, 255, 255] : [28, 24, 22]) : out);
+  }
+  const logoLetters = (logo) => logo._letters ||= cutInfo({ canvas: (() => { const c = document.createElement('canvas'); c.width = logo.naturalWidth || logo.width; c.height = logo.naturalHeight || logo.height; c.getContext('2d').drawImage(logo, 0, 0); return c; })() }).letters;
+  // The reference's logo, drawn sharp from the full-resolution logo file at the exact place,
+  // size and lettering colour it has in the reference (cut-outs of a small reference blur).
+  function drawCrispLogo(ctx, cut, b, logo) {
+    const t = cutInfo(cut);
+    if (!t || !logo) return drawCut(ctx, cut, b);
+    const r = { x: b.x + t.x * b.w, y: b.y + t.y * b.h, w: t.w * b.w, h: t.h * b.h };
+    const la = (logo.naturalWidth || logo.width) / (logo.naturalHeight || logo.height);
+    let w = r.w, h = w / la;
+    if (h > r.h * 1.15) { h = r.h; w = h * la; } // keep the logo's own shape
+    const x = r.x + (r.w - w) / 2, y = r.y + (r.h - h) / 2;
+    const col = markColor(ctx, r, t.letters), own = logoLetters(logo);
+    const img = own && contrast(hexRgb(col), own) < 1.4 ? logo : recolourLogo(logo, col);
+    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, x, y, w, h); ctx.restore();
+  }
+  // The reference's header line, typeset sharp: same width, height, letter spacing and colour.
+  function drawCrispTitle(ctx, cut, b, text) {
+    const t = cutInfo(cut), str = (text || '').trim().toUpperCase();
+    if (!t || !str) return drawCut(ctx, cut, b);
+    const r = { x: b.x + t.x * b.w, y: b.y + t.y * b.h, w: t.w * b.w, h: t.h * b.h };
+    const chars = [...str];
+    let size = r.h / .7, sp = 0; // Poppins capitals are ~0.7 em tall
+    for (let k = 0; k < 4; k++) {
+      ctx.font = `${HEADER.weight} ${size}px ${HEADER.font}`;
+      const base = chars.reduce((a, ch) => a + (ch === ' ' ? size * .9 : ctx.measureText(ch).width), 0);
+      sp = (r.w - base) / Math.max(1, chars.length - 1);
+      if (sp >= 0) break;
+      size *= r.w / base;
+    }
+    ctx.save();
+    ctx.fillStyle = markColor(ctx, r, t.color); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    let x = r.x;
+    for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, r.y + r.h); x += (ch === ' ' ? size * .9 : ctx.measureText(ch).width) + sp; }
+    ctx.restore();
+  }
+  const refBrand = (ref) => { try { return ref && ref.img ? brandLayout(ref, state.defaultLogo || state.logo || null) : null; } catch { return null; } };
+  const headerBottom = (W, ref) => {
+    const br = refBrand(ref);
+    if (br && (br.logo || br.title)) {
+      const k = (ref.img.naturalHeight || ref.img.height) / (ref.img.naturalWidth || ref.img.width);
+      const tops = [br.logo, br.title].filter((m) => m && m.box.y + m.box.h / 2 < .5).map((m) => m.box);
+      return W * (tops.length ? Math.max(...tops.map((b) => (b.y + b.h) * k)) : .02);
+    }
+    return W * (HEADER.top + HEADER.logoH + HEADER.gap + HEADER.size * 1.25);
+  };
+  function stampHeader(ctx, W, H, logo, brand, ref) {
+    const br = refBrand(ref);
+    if (br && (br.logo || br.title)) { // the reference's own logo and header text, in their own places
+      if (br.title) { const b = placeMark(br.title.box, ref, W, H); try { drawCrispTitle(ctx, br.title, b, brand || 'Sadguru Whispers'); } catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); } }
+      if (br.logo) { const b = placeMark(br.logo.box, ref, W, H); try { drawCrispLogo(ctx, br.logo, b, state.defaultLogo || logo); } catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); } }
+      return;
+    }
+    const hb = { x: W * .2, y: 0, w: W * .6, h: Math.min(H, headerBottom(W) + W * .02) };
+    const light = regionLum(ctx.canvas, hb) < 150; // dark sky → white header, bright → dark header
+    const ink = light ? 'rgba(255,255,255,.95)' : 'rgba(38,36,34,.88)';
+    ctx.save();
+    if (light) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .006; ctx.shadowOffsetY = W * .001; }
+    const lt = W * HEADER.top;
+    if (logo) {
+      const r = (logo.naturalWidth || logo.width) / (logo.naturalHeight || logo.height);
+      let lh = W * HEADER.logoH, lw = lh * r;
+      if (lw > W * HEADER.logoMaxW) { lw = W * HEADER.logoMaxW; lh = lw / r; }
+      ctx.drawImage(light ? recolourLogo(logo, '#ffffff') : logo, (W - lw) / 2, lt + (W * HEADER.logoH - lh) / 2, lw, lh);
+    }
+    if (brand.trim()) {
+      const size = Math.round(W * HEADER.size), sp = size * HEADER.spacing;
+      ctx.font = `${HEADER.weight} ${size}px ${HEADER.font}`;
+      ctx.textBaseline = 'top';
+      const chars = [...brand.toUpperCase()];
+      const adv = (ch) => (ch === ' ' ? size * .9 + sp : ctx.measureText(ch).width + sp);
+      const width = chars.reduce((s, ch) => s + adv(ch), -sp);
+      let x = (W - width) / 2;
+      const y = lt + W * (HEADER.logoH + HEADER.gap);
+      ctx.fillStyle = ink;
+      for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, y); x += adv(ch); }
+    }
+    ctx.restore();
+  }
+  // The reference's folded-page look: find its creases — long, straight, thin lines right across
+  // the page (horizontal and vertical) with the same brightness on both sides (a horizon or
+  // the edge of a panel is a step, not a crease) — and how strong they are.
+  function refFolds(ref) {
+    if (!ref || !ref.img) return null;
+    if (ref._folds !== undefined) return ref._folds;
+    try {
+      const iw = ref.img.naturalWidth || ref.img.width, ih = ref.img.naturalHeight || ref.img.height;
+      const w = Math.min(600, iw), h = Math.round(ih * w / iw);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(ref.img, 0, 0, w, h);
+      const px = x.getImageData(0, 0, w, h).data;
+      x.filter = 'blur(3px)'; x.drawImage(c, 0, 0); x.filter = 'none';
+      const bl = x.getImageData(0, 0, w, h).data;
+      const L = new Float32Array(w * h), hp = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) { L[i] = .299 * px[i * 4] + .587 * px[i * 4 + 1] + .114 * px[i * 4 + 2]; hp[i] = L[i] - (.299 * bl[i * 4] + .587 * bl[i * 4 + 1] + .114 * bl[i * 4 + 2]); }
+      const scan = (horiz) => {
+        const n = horiz ? h : w, m = horiz ? w : h, at = (a, b) => (horiz ? b * w + a : a * w + b); // a along the line, b across
+        const score = new Float32Array(n), cons = new Float32Array(n);
+        for (let b = 0; b < n; b++) {
+          let sum = 0, pos = 0;
+          for (let a = 0; a < m; a++) { const v = hp[at(a, b)]; sum += v; if (v > 0) pos++; }
+          score[b] = sum / m; cons[b] = Math.max(pos, m - pos) / m; // how steadily the whole line is lighter (or darker)
+        }
+        const sorted = [...score].map(Math.abs).sort((p, q) => p - q), noise = Math.max(.15, sorted[Math.floor(n * .6)]);
+        const out = [];
+        for (let b = 6; b < n - 6; b++) {
+          const v = Math.abs(score[b]);
+          if (v < noise * 4 || v < .9 || cons[b] < .68) continue;
+          if (v < Math.abs(score[b - 1]) || v < Math.abs(score[b + 1])) continue; // the peak only
+          const sg = Math.sign(score[b]); let segs = 0; // a crease runs right across the page: most 8ths of the line show it
+          for (let q = 0; q < 8; q++) {
+            let t = 0; const a0 = Math.floor(q * m / 8), a1 = Math.floor((q + 1) * m / 8);
+            for (let a = a0; a < a1; a++) t += hp[at(a, b)];
+            if (Math.sign(t) === sg && Math.abs(t / (a1 - a0)) >= v * .25) segs++;
+          }
+          if (segs < 6) continue;
+          if (Math.max(Math.abs(score[b - 8] || 0), Math.abs(score[b + 8] || 0), Math.abs(score[b - 9] || 0), Math.abs(score[b + 9] || 0)) > v * .3) continue; // a crease is a hairline, not a band of text or waves
+          let above = 0, below = 0; // same brightness on both sides: a crease, not a horizon
+          for (let a = 0; a < m; a += 2) { for (let d = 4; d <= 12; d += 4) { above += L[at(a, b - d)]; below += L[at(a, b + d)]; } }
+          const step = Math.abs(above - below) / (m / 2 * 3);
+          if (step > 10) continue;
+          if (out.some((o) => Math.abs(o.b - b) < n * .06)) { const o = out.find((q) => Math.abs(q.b - b) < n * .06); if (v > o.v) Object.assign(o, { b, v }); continue; }
+          out.push({ b, v });
+        }
+        return out.sort((p, q) => q.v - p.v).slice(0, 3).map((o) => ({ pos: o.b / n, k: Math.max(.35, Math.min(1.2, o.v / 3)) }));
+      };
+      const hz = scan(true), vt = scan(false);
+      // The series' sheet is always folded at ~44% down and ~34% across: keep those folds (as strong
+      // as the reference shows them) and add any other crease this reference has.
+      const strength = [...hz, ...vt].reduce((a, f) => Math.max(a, f.k), 0) || .8;
+      if (!hz.some((f) => Math.abs(f.pos - .445) < .03)) hz.push({ pos: .445, k: strength });
+      if (!vt.some((f) => Math.abs(f.pos - .335) < .03)) vt.push({ pos: .335, k: strength * .6 });
+      const key = [...hz, ...vt].map((f) => `${f.pos.toFixed(3)}:${f.k.toFixed(2)}`).join(',') + `|${hz.length}`;
+      return (ref._folds = { h: hz, v: vt, key });
+    } catch { return (ref._folds = null); }
+  }
+  // Every idea that follows a reference gets the reference's folded-page print look, laid over
+  // the whole print (photo, whisper, logo and header) exactly like a real folded sheet.
+  function foldPrint(ctx, W, H, ref) {
+    const folds = refFolds(ref);
+    ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .58;
+    ctx.drawImage(paperTexture(W, H, folds), 0, 0); ctx.restore();
+  }
+  async function withHeader(blob, logo, brand, ref, fold) {
+    await document.fonts.load('400 40px Poppins').catch(() => {});
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close && bmp.close();
+    stampHeader(ctx, c.width, c.height, logo, brand, ref);
+    if (fold) foldPrint(ctx, c.width, c.height, ref);
+    return toJpeg(c);
+  }
+
+
   const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
 
   // Output size follows the template's own proportions (width 1080–2160px).
@@ -1598,7 +2004,7 @@
     drawWhisper(ctx, W, H, text, style, { ...t, align: arr.align, valign: 'middle', maxSize }, inkLight, style.onLight);
   }
 
-  function renderTemplateCanvas({ tpl, v, img, text, brand, logo, canvas, skipPhoto = false }) {
+  function renderTemplateCanvas({ tpl, v, img, text, brand, logo, canvas, skipPhoto = false, fixedHeader = false }) {
     const { W, H } = templateSize(tpl);
     const { arr, style } = tplView(tpl, v);
     canvas = canvas || document.createElement('canvas');
@@ -1645,8 +2051,11 @@
     }
 
     // 3) Header / logo marks back on top (mirrored layouts, or where the photo covered them).
+    const brandB = fixedHeader ? refBrand(tpl) : null; // its logo/header text are put back in their places afterwards
+    const isBrand = (mk) => brandB && [brandB.logo, brandB.title].some((m) => m && overlapArea(mk, m.box) > mk.w * mk.h * .2);
     for (const mk of tpl.marks || []) {
       const dst = arr.mirrored ? mirrorBox(mk) : mk;
+      if (isBrand(mk)) { if (arr.mirrored) softBlur(ctx, ctx.canvas, clipBox(dst), W, H); continue; }
       const covered = placing && photoImg && overlapArea(dst, p) > dst.w * dst.h * .3;
       if (arr.mirrored && !covered) drawPatch(ctx, tpl.img, mk, dst, W, H);
       // header hidden under our photo → write the header text back in the same spot
@@ -1693,6 +2102,8 @@
     ctx.fillStyle = style.panel;
     ctx.fillRect(0, 0, W, H);
     const out = layout.draw(ctx, W, H, img, style);
+    const top = (headerBottom(W) + W * .035) / H; // whisper stays below the fixed header
+    if (out.text.y < top) out.text = { ...out.text, h: Math.max(.12, out.text.h - (top - out.text.y)), y: top };
     drawWhisper(ctx, W, H, text, style, out.text, out.dark);
     const brandOnPhoto = out.brand.endsWith('-on-photo');
     const brandColor = out.brandColor || (out.dark || brandOnPhoto ? 'rgba(255,255,255,.85)' : rgba(style.onLight, .75));
@@ -1955,6 +2366,10 @@
   // Pasting a link adds it straight away (no need to press the button).
   $('#driveLinks').addEventListener('paste', () => setTimeout(() => { if ($('#driveLinks').value.includes('drive.google.com')) addDrive(); }, 50));
 
+  // Default logo for the fixed header: public/logo.png (an uploaded logo takes its place).
+  loadImage('logo.png').then((img) => { state.defaultLogo = img; }).catch(() => {});
+  document.fonts.load('400 20px Poppins').catch(() => {});
+
   $('#logoInput').onchange = async (e) => {
     const f = e.target.files[0];
     const prev = $('#logoPreview');
@@ -2016,7 +2431,7 @@
   function renderTplList() {
     const list = $('#tplList');
     if (!state.templates.length) {
-      list.replaceChildren(el('p', { className: 'hint', textContent: 'Add a finished post as a reference. Every idea follows its pattern. A new reference replaces the old one, and references are not saved after you close the page.' }));
+      list.replaceChildren(el('p', { className: 'hint', textContent: 'Add one or more finished posts as references (select several files at once to mix designs). Every reference design is used, each with its own header and logo. A new upload replaces the earlier references, and references are not saved after you close the page.' }));
       return;
     }
     list.replaceChildren(...state.templates.map((t) => {
@@ -2077,9 +2492,13 @@
     if (!files.length) return;
     const btn = $('#addTpl');
     btn.disabled = true;
-    let added = 0;
+    let added = 0, same = 0;
+    const seenFiles = new Set();
     for (const [n, f] of files.entries()) {
       try {
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        if (seenFiles.has(hash)) { same++; continue; } // the same design twice → use it once
+        seenFiles.add(hash);
         const src = URL.createObjectURL(f);
         const img = await loadImage(src);
         const found = await findOldText(img);
@@ -2106,7 +2525,7 @@
       state.templates = fresh;
       dropIdeasNotFrom(fresh);
       renderTplList();
-      setStatus(`${added} reference${added > 1 ? 's' : ''} added — ideas now follow ${added > 1 ? 'them' : 'it'}.${off ? ` The previous reference${off > 1 ? 's were' : ' was'} removed.` : ''}`);
+      setStatus(`${added} reference${added > 1 ? 's' : ''} added — ideas now follow ${added > 1 ? 'all of them' : 'it'}.${same ? ` ${same} duplicate file${same > 1 ? 's were' : ' was'} skipped.` : ''}${off ? ` The previous reference${off > 1 ? 's were' : ' was'} removed.` : ''}`);
     }
   };
 
@@ -2569,6 +2988,7 @@
       drawCover(ctx, im.img, 0, 0, W, H, .5, .5);
       zone = { top: .1, bottom: .88 };
     }
+    zone.top = Math.max(zone.top, (headerBottom(W, tpl) + W * .03) / H); // below the fixed header
     let light = relLum(hexRgb(style.onLight)) > .5;
     if (!tpl && photoFacts(im).lum < 110 && !light) { style = { ...style, onLight: style.onDark && style.onDark.startsWith('#') ? style.onDark : '#fbf7f0' }; light = true; } // dark plain background → light text
     if (tl.light && !light) { style = { ...style, onLight: '#fbf7f0' }; light = true; }
@@ -2812,9 +3232,9 @@
 
   // Cut the header (logo + title) out of the reference: keep only the fine detail
   // that stands out from the smoothed background, so it can sit on any photo.
-  function extractHeader(img) {
+  function extractHeader(img, hint) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const s = Math.min(1, 1000 / iw);
+    const s = Math.min(1, 1600 / iw);
     const w = Math.round(iw * s), fullH = ih * s, h = Math.round(fullH * .3);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const cx = c.getContext('2d', { willReadFrequently: true });
@@ -2852,53 +3272,81 @@
       if (best) { bd.x0 = best.x0; bd.x1 = best.x1; }
     }
     const centred = (bd) => { const m = (bd.x0 + bd.x1) / 2 / w, bw = (bd.x1 - bd.x0) / w; return m > .38 && m < .62 && bw < .62 && bd.y1 - bd.y0 >= 3; };
+    // Where the header (logo + its small wordmark + title) is: found from the marks, else the
+    // AI's header box, else the usual top-centre spot. The reference always has one.
+    let X0, Y0, X1, Y1;
     const start = bands.findIndex(centred);
-    if (start < 0) return null;
-    const hd = { ...bands[start] };
-    for (let i = start + 1; i < bands.length; i++) { // logo + title sit close together
-      const bd = bands[i];
-      if (bd.y0 - hd.y1 > fullH * .03 || !centred(bd)) break;
-      hd.y1 = bd.y1; hd.x0 = Math.min(hd.x0, bd.x0); hd.x1 = Math.max(hd.x1, bd.x1);
+    let hd = null;
+    if (start >= 0) {
+      hd = { ...bands[start] };
+      for (let i = start + 1; i < bands.length; i++) { // logo + title sit close together
+        const bd = bands[i];
+        if (bd.y0 - hd.y1 > fullH * .03 || !centred(bd)) break;
+        hd.y1 = bd.y1; hd.x0 = Math.min(hd.x0, bd.x0); hd.x1 = Math.max(hd.x1, bd.x1);
+      }
+      const hh = (hd.y1 - hd.y0) / fullH, hw = (hd.x1 - hd.x0) / w;
+      if (hh < .02 || hh > .2 || hw < .1 || hw > .75 || hd.y0 / fullH > .2) hd = null;
     }
-    const hh = (hd.y1 - hd.y0) / fullH, hw = (hd.x1 - hd.x0) / w;
-    if (hh < .02 || hh > .2 || hw < .1 || hw > .75 || hd.y0 / fullH > .2) return null;
-    const pad = Math.round(w * .01);
-    const X0 = Math.max(0, hd.x0 - pad), Y0 = Math.max(0, hd.y0 - pad), X1 = Math.min(w - 1, hd.x1 + pad), Y1 = Math.min(h - 1, hd.y1 + pad);
+    if (hd) { // generous margin so thin strokes and the small wordmark are never cut off
+      X0 = hd.x0 - w * .03; X1 = hd.x1 + w * .03; Y0 = hd.y0 - fullH * .015; Y1 = hd.y1 + fullH * .015;
+    } else {
+      const hb = hint && hint.y + hint.h < .3 && hint.w > .05 ? hint : { x: .2, y: .015, w: .6, h: .16 };
+      X0 = (hb.x - .02) * w; X1 = (hb.x + hb.w + .02) * w; Y0 = (hb.y - .01) * fullH; Y1 = (hb.y + hb.h + .01) * fullH;
+    }
+    X0 = Math.max(0, Math.round(X0)); Y0 = Math.max(0, Math.round(Y0)); X1 = Math.min(w - 1, Math.round(X1)); Y1 = Math.min(h - 1, Math.round(Y1));
     const o = document.createElement('canvas'); o.width = X1 - X0 + 1; o.height = Y1 - Y0 + 1;
     const ox = o.getContext('2d');
     const od = ox.createImageData(o.width, o.height);
-    // Keep only crisp marks: strong pixels in groups of a few, plus their soft edges.
-    // (Faint cloud/leaf specks of the old photo are dropped.)
-    const OW = o.width, OH = o.height, strong = new Uint8Array(OW * OH), keep = new Uint8Array(OW * OH);
-    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) strong[y * OW + x] = diff[(y + Y0) * w + x + X0] > 48 ? 1 : 0;
-    const seen = new Uint8Array(OW * OH);
-    for (let i0 = 0; i0 < OW * OH; i0++) {
-      if (!strong[i0] || seen[i0]) continue;
+    const OW = o.width, OH = o.height;
+    // Marks are lighter than the background behind them (white title, bright flame) — or darker,
+    // for a dark header on a light design. Only that direction counts, so compression noise and
+    // shadows around the letters are left behind.
+    const lumAt = (d, i) => .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2];
+    let pos = 0, neg = 0;
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const i = y * w + x, dl = lumAt(px, i) - lumAt(bp, i); if (dl > 40) pos++; else if (dl < -40) neg++; }
+    const sign = pos >= neg ? 1 : -1;
+    const dL = new Float32Array(OW * OH);
+    const satAt = (d, i) => { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b); return mx ? (mx - Math.min(r, g, b)) / mx : 0; };
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) { // brighter (or darker) than behind it — or clearly more colourful (the orange flame)
+      const i = (y + Y0) * w + x + X0;
+      const colourful = satAt(px, i) - satAt(bp, i) > .22 ? diff[i] * .9 : 0;
+      dL[y * OW + x] = Math.max(sign * (lumAt(px, i) - lumAt(bp, i)), colourful);
+    }
+    const T = 14, keep = new Uint8Array(OW * OH), seen = new Uint8Array(OW * OH);
+    for (let i0 = 0; i0 < OW * OH; i0++) { // whole marks only: soft cloud/leaf texture is dropped
+      if (seen[i0] || dL[i0] <= T) continue;
       const comp = [i0]; seen[i0] = 1;
+      let peak = 0;
       for (let k = 0; k < comp.length; k++) {
         const i = comp[k], x = i % OW, y = (i / OW) | 0;
+        peak = Math.max(peak, dL[i]);
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
           const nx = x + dx, ny = y + dy, j = ny * OW + nx;
-          if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && strong[j] && !seen[j]) { seen[j] = 1; comp.push(j); }
+          if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && !seen[j] && dL[j] > T) { seen[j] = 1; comp.push(j); }
         }
       }
-      let peak = 0;
-      for (const i of comp) peak = Math.max(peak, diff[(((i / OW) | 0) + Y0) * w + (i % OW) + X0]);
-      if (comp.length >= 5 && peak > 70) for (const i of comp) keep[i] = 1;
+      if (peak > 45) for (const i of comp) keep[i] = 1;
     }
-    const near = new Uint8Array(OW * OH), R = 2;
-    for (let i = 0; i < OW * OH; i++) if (keep[i]) {
-      const x = i % OW, y = (i / OW) | 0;
-      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < OW && ny < OH) near[ny * OW + nx] = 1; }
-    }
+    // Alpha = how far each pixel goes toward the solid stroke next to it; colour of soft edge
+    // pixels = colour of that solid stroke (no old background mixed in).
+    const R = 3;
     let lum = 0, wsum = 0;
-    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
-      const i = y * w + x, j = ((y - Y0) * o.width + (x - X0)) * 4;
-      const a = near[(y - Y0) * OW + x - X0] ? Math.min(1, Math.max(0, (diff[i] - 22) / 48)) : 0;
-      od.data[j] = px[i * 4]; od.data[j + 1] = px[i * 4 + 1]; od.data[j + 2] = px[i * 4 + 2]; od.data[j + 3] = Math.round(a * 255);
-      lum += a * (.299 * px[i * 4] + .587 * px[i * 4 + 1] + .114 * px[i * 4 + 2]); wsum += a;
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) {
+      const k = y * OW + x, j = k * 4;
+      if (!keep[k]) { od.data[j + 3] = 0; continue; }
+      let m = 0, mi = k;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        const nx = x + dx, ny = y + dy, n = ny * OW + nx;
+        if (nx >= 0 && ny >= 0 && nx < OW && ny < OH && keep[n] && dL[n] > m) { m = dL[n]; mi = n; }
+      }
+      const a = Math.min(1, Math.max(0, (dL[k] - T) / (Math.max(45, m * .9) - T)));
+      const src = a > .75 ? k : mi, si = ((src / OW | 0) + Y0) * w + (src % OW) + X0;
+      od.data[j] = px[si * 4]; od.data[j + 1] = px[si * 4 + 1]; od.data[j + 2] = px[si * 4 + 2];
+      od.data[j + 3] = Math.round(a * 255);
+      lum += a * (.299 * od.data[j] + .587 * od.data[j + 1] + .114 * od.data[j + 2]); wsum += a;
     }
     ox.putImageData(od, 0, 0);
+    if (wsum < 30) return null; // nothing there
     return { canvas: o, light: wsum ? lum / wsum > 150 : true, box: { x: X0 / w, y: Y0 / fullH, w: o.width / w, h: o.height / fullH } };
   }
 
@@ -2906,7 +3354,9 @@
     if (tpl._pat) return tpl._pat;
     const iw = tpl.img.naturalWidth, ih = tpl.img.naturalHeight;
     let hd = null;
-    try { hd = extractHeader(tpl.img); } catch { /* drawn header instead */ }
+    const fh = tpl.family && tpl.family.variations[0].header; // the AI's header box, if it has read the design
+    const hint = fh ? unionBox([fh.box, fh.logo !== 'none' && fh.logo_box].filter((b) => b && b.w > .01)) : null;
+    try { hd = extractHeader(tpl.img, hint); } catch { /* drawn header instead */ }
     const t = unionBox(tpl.erase);
     const text = t && t.w > .3 ? { x: Math.min(.2, Math.max(.06, t.x)), w: Math.min(.86, Math.max(.55, t.w)), y: t.y } : DEFAULT_PATTERN.text;
     tpl._pat = {
@@ -2981,8 +3431,8 @@
 
   // Fine folded-paper texture (blended over the photo), cached per size.
   const paperCache = new Map();
-  function paperTexture(W, H) {
-    const k = `${W}x${H}`;
+  function paperTexture(W, H, folds) {
+    const k = `${W}x${H}|${folds ? folds.key : 'std'}`;
     if (paperCache.has(k)) return paperCache.get(k);
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d', { willReadFrequently: true });
@@ -2995,9 +3445,12 @@
       g.addColorStop(0, `rgba(${l},.06)`); g.addColorStop(1, `rgba(${l},0)`);
       x.fillStyle = g; x.fillRect(0, 0, W, H);
     }
-    const fy = H * .445, fx = W * .335;
-    x.fillStyle = 'rgba(0,0,0,.035)'; x.fillRect(0, 0, fx, fy); x.fillRect(fx, fy, W - fx, H - fy);
-    x.fillStyle = 'rgba(255,255,255,.03)'; x.fillRect(fx, 0, W - fx, fy);
+    const hs = folds ? folds.h : [{ pos: .445, k: 1 }], vs = folds ? folds.v : [{ pos: .335, k: .5 }];
+    const fy = H * (hs[0] ? hs[0].pos : 2), fx = W * (vs[0] ? vs[0].pos : 2);
+    if (hs.length || vs.length) { // the panels between folds catch the light a little differently
+      x.fillStyle = 'rgba(0,0,0,.035)'; x.fillRect(0, 0, Math.min(W, fx), Math.min(H, fy)); if (fx < W && fy < H) x.fillRect(fx, fy, W - fx, H - fy);
+      x.fillStyle = 'rgba(255,255,255,.03)'; if (fx < W) x.fillRect(fx, 0, W - fx, Math.min(H, fy));
+    }
     const crease = (horiz, pos, k2) => {
       const pts = [];
       for (let i = 0; i <= 30; i++) { const t = i / 30, j = (rnd() - .5) * W * .0025; pts.push(horiz ? [t * W, pos + j] : [pos + j, t * H]); }
@@ -3010,7 +3463,8 @@
       stroke(0, `rgba(255,255,255,${.6 * k2})`, Math.max(1, W * .0016));
       stroke(W * .002, `rgba(0,0,0,${.28 * k2})`, Math.max(1, W * .001));
     };
-    crease(true, fy, 1); crease(false, fx, .5);
+    for (const f of hs) crease(true, H * f.pos, f.k);
+    for (const f of vs) crease(false, W * f.pos, f.k);
     for (let i = 0; i < 45; i++) { // fine wrinkles
       let px0 = rnd() * W, py0 = rnd() * H;
       const ang = rnd() * Math.PI * 2, len = (.03 + rnd() * .12) * W;
@@ -3578,11 +4032,13 @@
     const ctx = c.getContext('2d');
     const g = patGeom(pat, W, H);
     const own = !!im.own;
+    g.textY = Math.max(g.textY, headerBottom(W, pat.ref) + W * .035); // whisper starts below the fixed header
 
     // 1. photo, softened to the matte look of the reference
     ctx.fillStyle = '#6f6a66'; ctx.fillRect(0, 0, W, H);
-    if (own) ctx.drawImage(im.img, 0, 0, W, H);
-    else {
+    if (own) {
+      ctx.drawImage(im.img, 0, 0, W, H);
+    } else {
       const painted = theme || im.gen; // generated backgrounds keep their own colours
       const fit = painted ? { ax: .5, ay: .5 } : patternFit(im, pat, W, H);
       ctx.filter = painted ? 'none' : tone.filter;
@@ -3629,12 +4085,7 @@
     }
     const inkLight = relLum(hexRgb(ink)) > .5;
 
-    // 3. folded-paper texture
-    if (!own) {
-      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = theme || im.gen ? .6 : .75;
-      ctx.drawImage(paperTexture(W, H), 0, 0);
-      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    }
+    // 3. folded-paper texture: laid over the finished idea (foldPrint), the reference's own folds
 
     // 5. whisper, key phrase in bold italic
     const lh = 1.22;
@@ -3648,14 +4099,7 @@
     drawRich(ctx, L, g.textX, g.textY, tw, align, pf, lh);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-    // 4. header (cut from the reference, or drawn) — never on the person
-    if (!own) {
-      const wr = { x: g.textX - W * .02, y: g.textY - W * .02, w: tw + W * .04, h: L.lines.length * L.size * lh + W * .04 };
-      drawClear(ctx, W, H, avoid, [wr], (x) => {
-        if (pat.header) x.drawImage(inkLight === pat.headerLight ? pat.header : tintCanvas(pat.header, ink), g.header.x, g.header.y, g.header.w, g.header.h);
-        else drawPatternHeader(x, W, g, logo, brand, inkLight ? 'rgba(255,255,255,.92)' : rgba(ink, .85));
-      });
-    }
+    // 4. header: the fixed header is added to every idea afterwards (stampHeader)
     return toJpeg(c);
   }
 
@@ -3741,6 +4185,83 @@
     const picked = keep.filter((c) => (perScene[c.scene] = (perScene[c.scene] || 0) + 1) <= 2).map((c) => Object.assign(c.im, { aiScore: c.score }));
     tpl.stock = more ? [...(tpl.stock || []), ...picked] : picked;
     tpl.stockRated = rated;
+    return picked.length;
+  }
+
+  // No reference: realistic nature photos (free CC0) in the series look — soft light, calm space,
+  // a gentle film grain — like frosted flowers, peaks above clouds, sunflowers at sunset.
+  const NATURE_SCENES = ['flowers frosted glass', 'mountain peak above clouds', 'sunflower field sunset', 'sunset field sun flare',
+    'misty lake morning', 'foggy forest sunrise', 'golden wheat field', 'cherry blossom branch', 'calm sea dawn', 'dew drops flower',
+    'lotus pond', 'clouds mountains', 'lavender field sunset', 'soft pink roses', 'meadow golden hour', 'snowy mountains morning',
+    'sunrise over hills', 'pastel sky clouds', 'misty valley', 'white flowers soft light'];
+  state.nature = { text: '', stock: [], round: 0, seen: new Set(), scenes: NATURE_SCENES };
+  // Scenes that express the whisper's meaning come first, then calm nature in general.
+  const MEANING_SCENES = [
+    [/light|lamp|awake|dawn|enlighten|bright|shine|illumin|hope|new|begin/i, ['sunrise golden light', 'sun rays through trees', 'sunrise over hills']],
+    [/peace|still|calm|quiet|silen|rest|tranquil|serene|meditat/i, ['still lake reflection', 'misty lake morning', 'calm sea dawn']],
+    [/love|heart|devot|compassion|kind|grace|gentle|tender/i, ['soft pink roses', 'flowers frosted glass', 'cherry blossom branch']],
+    [/path|journey|walk|way|road|step|seek|search|goal|destin/i, ['forest path morning', 'country road sunset', 'mountain trail']],
+    [/soul|self|eternal|infinite|vast|truth|divine|god|supreme|liberat|moksha|free/i, ['mountain peak above clouds', 'sky above clouds', 'starry night sky']],
+    [/grow|bloom|flower|blossom|patience|seed|nurtur/i, ['lotus flower pond', 'flower bud dew', 'sunflower field sunset']],
+    [/surrender|let go|flow|river|accept|change|time|moment|impermanen/i, ['gentle river flow', 'waterfall long exposure', 'autumn leaves water']],
+    [/strength|courage|steady|firm|faith|trust|strong/i, ['mountain sunrise', 'old tree sunrise', 'rock sea waves']],
+    [/joy|happy|bliss|smile|gratitude|thank|celebrat/i, ['sunflower field sunset', 'meadow golden hour', 'wildflowers sunshine']],
+    [/dark|pain|sorrow|suffer|fear|storm|difficult/i, ['sun through storm clouds', 'light after rain', 'rainbow over hills']],
+  ];
+  const scenesFor = (text) => { const out = []; for (const [re, sc] of MEANING_SCENES) if (re.test(text)) out.push(...sc); return [...new Set([...out, ...NATURE_SCENES])]; };
+  function filmLook(img) { // soft fade + fine grain, like analogue film
+    const x = img.getContext('2d', { willReadFrequently: true }), d = x.getImageData(0, 0, img.width, img.height), a = d.data;
+    for (let i = 0; i < a.length; i += 4) {
+      const g = (Math.random() - .5) * 26;
+      for (let k = 0; k < 3; k++) a[i + k] = Math.max(0, Math.min(255, 14 + a[i + k] * .93 + g));
+    }
+    x.putImageData(d, 0, 0);
+  }
+  async function findNaturePhotos() {
+    const N = state.nature, round = N.round++, per = 10, all = N.scenes;
+    const scenes = Array.from({ length: per }, (_, i) => all[(round * per + i) % all.length]);
+    const page = 1 + Math.floor((round * per) / all.length);
+    if (page > 8) return 0;
+    const cands = [];
+    const known = () => [...N.stock, ...state.images, ...cands.map((c) => c.im)];
+    let done = 0;
+    await pool(scenes, 5, async (q) => {
+      try {
+        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(q)}&page=${page}`)).json();
+        for (const ph of photos.filter((p) => !N.seen.has(p.id)).slice(0, 4)) {
+          N.seen.add(ph.id);
+          try {
+            const full = await loadImage(`/api/photo?id=${encodeURIComponent(ph.id)}`);
+            if (Math.min(full.naturalWidth, full.naturalHeight) < 600) continue;
+            const k = Math.min(1, 1600 / Math.max(full.naturalWidth, full.naturalHeight));
+            const img = document.createElement('canvas'); img.width = Math.round(full.naturalWidth * k); img.height = Math.round(full.naturalHeight * k);
+            img.getContext('2d').drawImage(full, 0, 0, img.width, img.height);
+            const im = { id: `nature-${ph.id}`, name: q, img, stock: true, nature: true, credit: ph.creator, hash: photoHash(img) };
+            if (known().some((o) => sameHash(o.hash || (o.img && (o.hash = photoHash(o.img))), im.hash))) continue; // same picture again
+            cands.push({ im, scene: q, score: 5 });
+          } catch { /* skip this photo */ }
+        }
+      } catch { /* skip this scene */ }
+      setStatus(`Finding realistic nature backgrounds… ${++done} / ${scenes.length} scenes`);
+    });
+    let rated = false;
+    if (cands.length) {
+      setStatus(`AI is choosing the best of ${cands.length} nature photos…`);
+      try {
+        const res = await fetch('/api/rate-photos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ whisper: N.text, photos: cands.map((c) => thumbB64(c.im.img, 320)) }), signal: AbortSignal.timeout(60000) }); // a busy AI never holds up the ideas
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.ratings)) {
+          for (const r of data.ratings) { const c = cands[Math.round(r.photo) - 1]; if (c) c.score = clampN(r.score, 0, 10); }
+          rated = true;
+        }
+      } catch { /* keep them all */ }
+    }
+    let keep = cands.filter((c) => !rated || c.score >= 6);
+    if (rated && keep.length < 10) keep = keep.concat(cands.filter((c) => !keep.includes(c) && c.score >= 4.5).sort((a, b) => b.score - a.score).slice(0, 10 - keep.length)); // top up with the next best
+    const perScene = {};
+    const picked = keep.sort((a, b) => b.score - a.score).filter((c) => (perScene[c.scene] = (perScene[c.scene] || 0) + 1) <= 3)
+      .map((c) => { filmLook(c.im.img); return Object.assign(c.im, { aiScore: c.score }); });
+    N.stock.push(...picked);
     return picked.length;
   }
 
@@ -3971,12 +4492,7 @@
     }
 
     // 2. overlays (washes, gradients, vignettes, panels) in paint order
-    // Keep the reference's folded-page print texture on every photo and colour mood.
-    ctx.save();
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.globalAlpha = .48;
-    ctx.drawImage(paperTexture(W, H), 0, 0);
-    ctx.restore();
+    // (the reference's folded-page texture is laid over the finished idea — see foldPrint)
 
     for (const o of sp.overlays || []) {
       const r = specBox(o.area, W, H), a = clampN(o.opacity, 0, 1);
@@ -4034,6 +4550,7 @@
     if (emphasis === 'color') o.emColor = specColor(ws.emphasis_color);
     if (emphasis === 'highlight' || emphasis === 'underline') { o.mark = emphasis; o.markColor = specColor(ws.emphasis_color); }
     let b = specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
+    { const top = headerBottom(W, tpl) + W * .035; if (b.y < top) b = { ...b, h: Math.max(W * .12, b.h - (top - b.y)), y: top }; } // below the fixed header
     const manualTemplate = tpl && tpl.textManual && tpl.text;
     if (manualTemplate) {
       b = specBox(tpl.text, W, H);
@@ -4096,23 +4613,11 @@
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
     ctx.letterSpacing = '0px';
 
-    // 5. header: your header text in the template's header style, plus a logo
-    if (hd.show) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => {
-      specLine(ctx, brand, specBox(hd.box, W, H), hd.align, hd.style, W);
-      if (hd.logo !== 'none') {
-        const lb = specBox(hd.logo_box, W, H);
-        let mark = logo || null;
-        const src = tpl && tpl.family ? tpl.family.variations[0].header : hd; // where the logo really is in the template
-        if (!mark && tpl && src.logo !== 'none' && src.logo_box.w > .01) { try { tpl._mark ||= liftMark(tpl.img, src.logo_box); mark = tpl._mark; } catch { /* no logo */ } }
-        if (mark && lb.w > 2 && lb.h > 2) {
-          const mw = mark.naturalWidth || mark.width, mh = mark.naturalHeight || mark.height, k = Math.min(lb.w / mw, lb.h / mh);
-          ctx.drawImage(mark, lb.x + (lb.w - mw * k) / 2, lb.y + (lb.h - mh * k) / 2, mw * k, mh * k);
-        }
-      }
-    }).box || placed[0]);
+    // 5. header: the fixed header is added to every idea afterwards (stampHeader)
 
     // 6. fixed labels copied from the template (attribution, website, handle) — never on the person
-    for (const lab of sp.labels || []) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
+    const brandWords = /shrimad|rajchandra|mission|dharampur|whisper/i; // the logo and header come from the reference itself, never typed
+    for (const lab of (sp.labels || []).filter((l) => !brandWords.test(l.text || ''))) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
     return toJpeg(c);
   }
 
@@ -4220,7 +4725,7 @@
   }
 
   const DESIGN_STYLES = [
-    { id: 'serif', name: 'Centred serif', font: 'cormorant', align: 'center', max: .078, lh: 1.12,
+    { id: 'serif', name: 'Centred serif', font: 'cormorant', align: 'center', max: .078, lh: 1.12, headroom: .03,
       decorate(ctx, d) {
         ctx.fillStyle = rgba(d.ink, .75);
         for (const y of [d.ty - d.W * .045, d.ty + d.th + d.W * .03]) ctx.fillRect(d.tx + d.tw / 2 - d.W * .06, y, d.W * .12, Math.max(2, d.W * .0022));
@@ -4266,7 +4771,7 @@
         ctx.restore();
         if (d.logo) logoAt(ctx, d.logo, d.W * .06, d.zone === 'top' ? d.H - d.W * .1 : d.W * .05, d.W * .045);
       } },
-    { id: 'quote', name: 'Quote mark', font: 'lora', align: 'center', max: .06, lh: 1.25, top: .26,
+    { id: 'quote', name: 'Quote mark', font: 'lora', align: 'center', max: .06, lh: 1.25, top: .26, headroom: .08,
       decorate(ctx, d) {
         const size = d.W * .2;
         ctx.font = `500 ${size}px "Playfair Display"`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
@@ -4312,7 +4817,7 @@
   // Ink that stays readable on a colour.
   const darkInkFor = (P) => { const [h, s] = toHsl(P.mid); return toHex(hslToRgb([h, Math.min(.35, s), .16])); };
 
-  async function renderStyled({ style, pat, im, v, text, W, H, logo, brand }) {
+  async function renderStyled({ style, pat, im, v, text, W, H, logo, brand, place }) {
     const pf = STYLE_FONTS[style.font];
     const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('600 20px Inter'), document.fonts.load('500 20px Inter'), document.fonts.load('700 20px Inter'), document.fonts.load('600 20px Poppins'), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('600 20px "Cormorant Garamond"')]);
@@ -4342,7 +4847,8 @@
       { id: 'left', box: { x: W * .05, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
       { id: 'right', box: { x: W * .51, y: H * .2, w: W * .44, h: H * .6 }, bias: 1.05 },
     ];
-    const zone = style.zone || zones.map((z) => ({ id: z.id, cost: zoneCost(sg, z.box, W, H) * z.bias })).reduce((a, b) => (b.cost < a.cost ? b : a)).id;
+    const wants = (id) => (place === 'side' ? id === 'left' || id === 'right' : place && id.startsWith(place)); // each idea leans to its own spot, for variety
+    const zone = style.zone || zones.map((z) => ({ id: z.id, cost: zoneCost(sg, z.box, W, H) * z.bias * (wants(z.id) ? .55 : 1) })).reduce((a, b) => (b.cost < a.cost ? b : a)).id;
     const side = zone === 'left' || zone === 'right';
     let tw = side ? W * .4 : W * (style.align === 'center' ? .8 : style.width || .72);
     let tx = zone === 'left' ? W * .08 : zone === 'right' ? W * .53 : style.align === 'center' ? (W - tw) / 2 : W * .09;
@@ -4351,7 +4857,7 @@
     let L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .5 : .34), maxSize, Math.round(W * .028), lh);
     if (!L.fits) L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .62 : .48), maxSize, Math.round(W * .022), lh);
     let th = L.lines.length * L.size * lh;
-    let ty = side ? Math.max(H * (style.top || .18), (H - th) / 2) : zone === 'top' ? H * (style.top || .18) : H * .85 - th;
+    let ty = side ? Math.max(H * (style.top || .18), (H - th) / 2) : zone.startsWith('top') ? H * (style.top || .18) : H * .85 - th;
     if (sg.avoid.length && touches({ x: tx, y: ty, w: tw, h: th }, sg.avoid)) { // would sit on the person: move beside/above him
       const nb = relocateText({ x: tx, y: ty, w: tw, h: th }, sg.avoid, [], W, H);
       if (nb) {
@@ -4362,11 +4868,12 @@
         ty = clampN(nb.y, nb.y, nb.maxBottom - th);
       }
     }
+    ty = Math.max(ty, headerBottom(W) + W * (.035 + (style.headroom || 0))); // below the fixed header (and room for a quote mark or rule above the text)
     const lum = regionLum(c, { x: tx, y: ty, w: tw, h: th });
-    const edgeLum = regionLum(c, { x: 0, y: zone === 'top' ? H * .85 : 0, w: W, h: H * .15 });
+    const edgeLum = regionLum(c, { x: 0, y: zone.startsWith('top') ? H * .85 : 0, w: W, h: H * .15 });
     const P = patPalette(pat);
     let light = lum < 165;
-    if (!style.noShade && light && lum > 105) edgeShade(ctx, W, H, zone, ty, th, Math.min(.55, Math.max(.18, (lum - 95) / 230)), tx, tw);
+    if (!style.noShade && light && lum > 105) edgeShade(ctx, W, H, zone.startsWith('top') ? 'top' : zone, ty, th, Math.min(.55, Math.max(.18, (lum - 95) / 230)), tx, tw);
     const d = { W, H, tx, ty, tw, th, zone, lum, logo, brand, snapshot: null, ink: light ? '#ffffff' : darkInkFor(P), edgeInk: edgeLum < 170 ? '#ffffff' : darkInkFor(P) };
     const acc = light ? lighten(P.accent, .35) : darken(P.accent, .4);
     d.accentHex = toHex(acc); d.accent = d.accentHex;
@@ -4387,7 +4894,7 @@
 
     // 4. header text + your logo — never on the person
     const wr = d.card || { x: tx - W * .03, y: ty - W * .03, w: tw + W * .06, h: th + W * .06 };
-    if (style.brand) drawClear(ctx, W, H, sg.avoid, [wr], (x) => style.brand(x, d));
+    if (style.brand && (brand.trim() || logo)) drawClear(ctx, W, H, sg.avoid, [wr], (x) => style.brand(x, d));
     return toJpeg(c);
   }
 
@@ -4410,11 +4917,13 @@
     if (!patRefs.length) { // no reference: different design styles × different images
       const pat = pats[0], ims = [];
       for (const im of images) { ims.push(im); for (const look of PHOTO_LOOKS) ims.push(photoLook(pat, im, look, W, H)); }
+      ims.push(...state.nature.stock); // realistic nature photos lead; painted backgrounds are the fallback
       for (const kind of BG_KINDS) {
         if (kind.id === 'dreamy' && !pat.palImg) continue;
         for (const mood of BG_MOODS) ims.push(genBackground(pat, kind, mood, W, H));
       }
-      for (const style of DESIGN_STYLES) for (const im of ims) sources.push({ kind: 'pattern', style, pat, im, extra: images.length > 0 && im.gen && !im.photoLook });
+      const PLACES = ['bottom', 'top', 'side'], hash = (t) => [...t].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+      for (const style of DESIGN_STYLES) for (const im of ims) sources.push({ kind: 'pattern', style, pat, im, place: PLACES[hash(`${style.id}|${im.id}`) % 3], extra: (images.length > 0 || state.nature.stock.length > 0) && im.gen && !im.photoLook });
       return sources;
     }
     for (const pat of pats) {
@@ -4538,8 +5047,8 @@
     if (src.kind === 'pattern' && src.style) { // vary style, image and colour mood
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       const im = src.im, imgKey = im.gen ? im.kind : im.id;
-      const score = im.gen ? (im.photoLook ? im.base + 2 : im.base - (src.extra ? 5 : 0)) : patternFit(im, src.pat, W, H).score + 4;
-      return { score, cat: im.gen && !im.photoLook ? im.mood : 'photo', lid: src.style.id, theme: imgKey };
+      const score = im.nature ? 11 + ((im.aiScore ?? 6) - 7) * .8 : im.gen ? (im.photoLook ? im.base + 2 : im.base - (src.extra ? 5 : 0)) : patternFit(im, src.pat, W, H).score + 4;
+      return { score, cat: im.gen && !im.photoLook ? im.mood : 'photo', lid: src.style.id, theme: imgKey, pair: `${src.style.id}|${imgKey}`, place: src.place };
     }
     if (src.kind === 'pattern') {
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
@@ -4570,14 +5079,15 @@
   function rankSources(sources, text) {
     const groups = new Map();
     for (const s of sources) {
-      const key = s.kind === 'pattern' ? 'pattern' : s.kind === 'text' || (s.kind === 'layout' && s.im.img._plain) ? 'none' : (s.im ? s.im.id : 'none');
+      const key = s.kind === 'pattern' ? (s.pat && s.pat.ref ? `pattern@${s.pat.id}` : 'pattern') : s.kind === 'text' || (s.kind === 'layout' && s.im.img._plain) ? 'none' : (s.im ? s.im.id : 'none');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ s, ...sourceScore(s, text.length) });
     }
     const out = [];
     for (const [key, list] of groups) {
-      const used = {}, usedTh = {}, usedL = {}, ranked = [];
-      const adj = (x) => x.score - 2.5 * (used[x.cat] || 0) - (x.theme ? 3.5 * (usedTh[x.theme] || 0) : 0) - (x.lid ? 5 * (usedL[x.lid] || 0) : 0);
+      const used = {}, usedTh = {}, usedL = {}, usedP = {}, usedPl = {}, ranked = [];
+      const adj = (x) => x.score - 2.5 * (used[x.cat] || 0) - (x.theme ? 3.5 * (usedTh[x.theme] || 0) : 0) - (x.lid ? 5 * (usedL[x.lid] || 0) : 0)
+        - (x.pair ? 8 * (usedP[x.pair] || 0) : 0) - (x.place ? 1.5 * (usedPl[x.place] || 0) : 0); // a style + background pair is not repeated until all pairs are used
       while (list.length) {
         let bi = 0;
         for (let i = 1; i < list.length; i++) if (adj(list[i]) > adj(list[bi])) bi = i;
@@ -4585,6 +5095,8 @@
         used[pick.cat] = (used[pick.cat] || 0) + 1;
         if (pick.theme) usedTh[pick.theme] = (usedTh[pick.theme] || 0) + 1;
         if (pick.lid) usedL[pick.lid] = (usedL[pick.lid] || 0) + 1;
+        if (pick.pair) usedP[pick.pair] = (usedP[pick.pair] || 0) + 1;
+        if (pick.place) usedPl[pick.place] = (usedPl[pick.place] || 0) + 1;
         ranked.push(pick.s);
       }
       out.push({ key, ranked });
@@ -4595,7 +5107,15 @@
   const sourceKey = (src, text) => [text, src.kind, srcId(src), src.im ? src.im.id : '-'].join('|');
 
   function makeJob(src, v, text) {
-    const brand = $('#brandText').value, logo = state.logo;
+    const job = makeJobRaw(src, v, text, '', null); // renderers draw no header of their own…
+    const brand = $('#brandText').value, logo = state.logo || state.defaultLogo;
+    const run = job.run;
+    const ref = (src.pat && src.pat.ref) || src.tpl || null; // the reference this idea follows
+    const fold = !!(ref && ref.img) && !(src.im && src.im.own); // the reference's own page already has its folds
+    job.run = async () => withHeader(await run(), logo, brand, ref, fold); // …the same fixed header (and the reference's folded-page look) on every idea
+    return job;
+  }
+  function makeJobRaw(src, v, text, brand, logo) {
     const base = slug(text.split(/\s+/).slice(0, 5).join(' '));
     const tag = `${v.a}${v.c}${v.f}`;
     if (src.kind === 'pattern' && src.style) {
@@ -4603,7 +5123,7 @@
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       return {
         src, text, font: { weight: pf.light, family: pf.family },
-        run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand }),
+        run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand, place: src.place }),
         name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
         label: { layout: src.style.name, style: `${src.im.name}${src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
       };
@@ -4645,7 +5165,7 @@
       const im = arr.photo ? src.im : null;
       return {
         src, text, font: style,
-        run: () => toJpeg(renderTemplateCanvas({ tpl: src.tpl, v, img: im && im.img, text, brand, logo, skipPhoto: !im })),
+        run: () => toJpeg(renderTemplateCanvas({ tpl: src.tpl, v, img: im && im.img, text, brand, logo, skipPhoto: !im, fixedHeader: true })),
         name: `${base}_${slug(src.tpl.name)}_${tag}${im ? `_${slug(im.name)}` : ''}`,
         label: { layout: src.tpl.name, style: style.name },
       };
@@ -4696,6 +5216,21 @@
     return null;
   }
 
+  // Tiny colour thumbnail of an image, to spot ideas that look the same.
+  async function fingerprint(blob) {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(bmp, 0, 0, 16, 16);
+    bmp.close && bmp.close();
+    return x.getImageData(0, 0, 16, 16).data;
+  }
+  function sameLook(a, b) {
+    let d = 0;
+    for (let i = 0; i < a.length; i += 4) d += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    return d / (a.length / 4 * 3) < 4; // average difference under 4 of 255 → a duplicate
+  }
+
   async function runJob(job) {
     await document.fonts.load(`${job.font.weight} 40px "${job.font.family}"`);
     const blob = await job.run();
@@ -4743,7 +5278,7 @@
     // Reference-mode uses only the uploaded photos (or the cleaned reference photo).
     if (!state.usedBg.has(text)) state.usedBg.set(text, new Set());
     const usedBg = state.usedBg.get(text);
-    const onePhoto = (s) => s.kind === 'pattern' && s.spec && !s.im.gen;
+    const onePhoto = (s) => s.kind === 'pattern' && ((s.spec && !s.im.gen) || (s.style && s.im.nature));
     const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
     // Each realistic photo is used once per whisper: when they run out, find new ones.
     for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
@@ -4755,30 +5290,53 @@
       busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
     }
 
+    if (!state.templates.some((t) => t.on)) { // no reference: realistic nature photos that suit this whisper, not used for it yet
+      if (state.nature.text !== text) state.nature = { text, stock: [], round: 0, seen: state.nature.seen, scenes: scenesFor(text) }; // a new whisper gets its own backgrounds
+      for (let tries = 0; tries < 3 && state.nature.stock.filter((im) => !usedBg.has(im.id)).length < BATCH; tries++) {
+        busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
+        const before = state.nature.round;
+        await findNaturePhotos().catch(() => 0);
+        busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
+        if (state.nature.round === before) break;
+      }
+    }
     const groups = rankSources(currentSources(images), text);
     const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));
     const jobs = [];
     let mode = 'new';
+    // One background per idea in a batch: the same photo (or the same painted scene in another
+    // colour mood, or another look of the same photo) is never shown twice in one generation.
+    const bgKey = (s) => { const im = s.im; if (!im) return null; return im.photoLook ? `photo:${im.src && im.src.id}` : im.gen ? `scene:${im.kind}` : `img:${im.id}`; };
+    const batchBg = new Set();
+    const bgFree = (s) => { const k = bgKey(s); return !k || !batchBg.has(k); };
+    const takeBg = (s) => { const k = bgKey(s); if (k) batchBg.add(k); };
+    // Several references: every design gets its share of each batch (≈10 ideas in all).
+    const isPat = (g) => g.key.startsWith('pattern');
+    const nPat = groups.filter(isPat).length;
+    const share = (g) => (isPat(g) && nPat > 1 ? Math.max(3, Math.ceil(BATCH / nPat)) : BATCH);
     for (const g of groups) {
       const unseen = g.ranked.filter((s) => !state.shown.has(sourceKey(s, text)) && fresh(s));
       const take = [];
       for (const s of unseen) {
-        if (take.length >= BATCH) break;
+        if (take.length >= share(g)) break;
         if (!fresh(s)) continue; // this photo was just taken by a better design
-        take.push(s);
+        if (!bgFree(s)) continue; // this background is already in this batch
+        take.push(s); takeBg(s);
         if (onePhoto(s)) usedBg.add(s.im.id);
       }
       let got = 0;
       for (const s of take) {
-        const job = nextIdea(s, text, g.key === 'pattern' ? state.ideaSeq++ : 0);
+        const job = nextIdea(s, text, isPat(g) ? state.ideaSeq++ : 0);
         state.shown.add(sourceKey(s, text));
         if (job) { jobs.push(job); got++; }
       }
       const again = take.filter((s) => !onePhoto(s)); // never the same background photo twice
-      if (g.key === 'pattern' && again.length) { // only a few photos: more looks of the best ones
-        for (let i = 0, tries = 0; got < BATCH && tries < BATCH * 6; i++, tries++) {
-          const job = nextIdea(again[i % again.length], text, state.ideaSeq++);
-          if (job) { jobs.push(job); got++; }
+      if (isPat(g) && again.length) { // only a few photos: more looks of the best ones
+        for (let i = 0, tries = 0; got < share(g) && tries < BATCH * 6; i++, tries++) {
+          const src = again[i % again.length];
+          if (!bgFree(src)) continue; // never the same background twice in one batch
+          const job = nextIdea(src, text, state.ideaSeq++);
+          if (job) { jobs.push(job); got++; takeBg(src); }
         }
       }
     }
@@ -4788,10 +5346,12 @@
         const ck = `${text}|${g.key}`, list = g.ranked.filter((s) => !onePhoto(s));
         if (!list.length) continue;
         let cur = state.varCursor.get(ck) || 0, got = 0, tries = 0;
-        while (got < BATCH && tries < list.length) {
-          const job = nextIdea(list[cur % list.length], text, state.ideaSeq++);
+        while (got < share(g) && tries < list.length) {
+          const src = list[cur % list.length];
           cur++; tries++;
-          if (job) { jobs.push(job); got++; }
+          if (!bgFree(src)) continue; // one background per idea in this batch
+          const job = nextIdea(src, text, state.ideaSeq++);
+          if (job) { jobs.push(job); got++; takeBg(src); }
         }
         state.varCursor.set(ck, cur);
       }
@@ -4804,9 +5364,14 @@
     await document.fonts.load('500 20px Inter');
     let inserted = 0, pending = [];
     const flush = () => { state.results.splice(inserted, 0, ...pending); inserted += pending.length; pending = []; renderResults(); };
+    let dupes = 0, failed = 0, lastErr = '';
     for (const [n, job] of jobs.entries()) {
-      pending.push(await runJob(job));
+      let r;
+      try { r = await runJob(job); } catch (e) { console.error('Idea failed:', e); failed++; lastErr = (e && e.message) || String(e); continue; } // one broken idea never stops the rest
       setStatus(`Generating ${n + 1} / ${jobs.length}…`);
+      r.print = await fingerprint(r.blob);
+      if ([...state.results, ...pending].some((o) => o.text === r.text && o.print && sameLook(o.print, r.print))) { URL.revokeObjectURL(r.url); dupes++; continue; } // looks the same as one already shown
+      pending.push(r);
       if (pending.length === 4) { flush(); await new Promise((r) => setTimeout(r)); }
     }
     flush();
@@ -4817,7 +5382,10 @@
       freshBg.add(s.im.id); return true; // count each unused photo once
     }).length, 0);
     updateMoreLabel(left);
-    setStatus((folderNotes.length ? `${folderNotes.join('; ')}. ` : '') + (mode === 'new'
+    const shownN = jobs.length - dupes - failed;
+    if (dupes || failed) jobs.length = shownN; // the counts below are of the images really shown
+    if (!shownN) { busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false; return setStatus(failed ? `${failed} idea${failed > 1 ? 's' : ''} could not be drawn (${lastErr}). Please reload the page (Cmd+Shift+R) and try again.` : 'These ideas all looked like ones already shown — press "More ideas" again, or add another photo or reference.', true); }
+    setStatus((dupes ? `${dupes} look-alike image${dupes > 1 ? 's were' : ' was'} left out. ` : '') + (folderNotes.length ? `${folderNotes.join('; ')}. ` : '') + (mode === 'new'
       ? (firstBatch ? `Showing the ${jobs.length} best-matching design${jobs.length > 1 ? 's' : ''}.` : `Added ${jobs.length} more design${jobs.length > 1 ? 's' : ''}.`) + (left ? ` Press "More ideas" for ${left} more design${left > 1 ? 's' : ''}.` : ' Press "More ideas" for fresh variations.')
       : `Created ${jobs.length} new variation${jobs.length > 1 ? 's' : ''} of the best layouts.`));
     busyGen = false;
