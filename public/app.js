@@ -947,36 +947,56 @@
     }
     return W * (HEADER.top + HEADER.logoH + HEADER.gap + HEADER.size * 1.25);
   };
-  function stampHeader(ctx, W, H, logo, brand, ref) {
+  function stampHeader(ctx, W, H, logo, brand, ref, opt) {
     const br = refBrand(ref);
     if (br && (br.logo || br.title)) { // the reference's own logo and header text, in their own places
       if (br.title) { const b = placeMark(br.title.box, ref, W, H); try { drawCrispTitle(ctx, br.title, b, brand || 'Sadguru Whispers'); } catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); } }
       if (br.logo) { const b = placeMark(br.logo.box, ref, W, H); try { drawCrispLogo(ctx, br.logo, b, state.defaultLogo || logo); } catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); } }
       return;
     }
-    const hb = { x: W * .2, y: 0, w: W * .6, h: Math.min(H, headerBottom(W) + W * .02) };
-    const light = regionLum(ctx.canvas, hb) < 150; // dark sky → white header, bright → dark header
-    const ink = light ? 'rgba(255,255,255,.95)' : 'rgba(38,36,34,.88)';
-    ctx.save();
-    if (light) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .006; ctx.shadowOffsetY = W * .001; }
-    const lt = W * HEADER.top;
-    if (logo) {
+    const o = opt || {};
+    const drawLogo = (x, y, h, align, color) => {
+      if (!logo) return;
       const r = (logo.naturalWidth || logo.width) / (logo.naturalHeight || logo.height);
-      let lh = W * HEADER.logoH, lw = lh * r;
+      let lh = h, lw = lh * r;
       if (lw > W * HEADER.logoMaxW) { lw = W * HEADER.logoMaxW; lh = lw / r; }
-      ctx.drawImage(light ? recolourLogo(logo, '#ffffff') : logo, (W - lw) / 2, lt + (W * HEADER.logoH - lh) / 2, lw, lh);
-    }
-    if (brand.trim()) {
-      const size = Math.round(W * HEADER.size), sp = size * HEADER.spacing;
+      ctx.drawImage(color ? recolourLogo(logo, color) : logo, align === 'center' ? x - lw / 2 : x, y + (h - lh) / 2, lw, lh);
+    };
+    const drawCaps = (cx, y, size, fill) => {
+      if (!brand.trim()) return;
+      const sp = size * HEADER.spacing;
       ctx.font = `${HEADER.weight} ${size}px ${HEADER.font}`;
       ctx.textBaseline = 'top';
       const chars = [...brand.toUpperCase()];
       const adv = (ch) => (ch === ' ' ? size * .9 + sp : ctx.measureText(ch).width + sp);
-      const width = chars.reduce((s, ch) => s + adv(ch), -sp);
-      let x = (W - width) / 2;
-      const y = lt + W * (HEADER.logoH + HEADER.gap);
-      ctx.fillStyle = ink;
+      let x = cx - chars.reduce((s, ch) => s + adv(ch), -sp) / 2;
+      ctx.fillStyle = fill;
       for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, y); x += adv(ch); }
+    };
+    const inkFor = (box) => { // the design's own brand colour, or white on dark / dark on light
+      if (o.ink) return { ink: o.ink, logoInk: o.logoInk || o.ink, light: relLum(hexRgb(o.ink)) > .5 };
+      const light = regionLum(ctx.canvas, box) < 150;
+      return { ink: light ? 'rgba(255,255,255,.95)' : 'rgba(38,36,34,.88)', logoInk: light ? '#ffffff' : null, light };
+    };
+    const glowOn = (on) => { if (on && !o.ink) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .006; ctx.shadowOffsetY = W * .001; } else { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; } };
+    ctx.save();
+    if (o.pos === 'note' && o.box) { // logo and header inside the design's own note / card
+      const b = o.box, k = inkFor(b);
+      drawLogo(b.x + b.w / 2, b.y, W * .05, 'center', k.logoInk);
+      drawCaps(b.x + b.w / 2, b.y + W * .066, Math.round(W * .0165), k.ink);
+    } else if (o.pos === 'split') { // header top-centre, logo bottom-left
+      const size = Math.round(W * HEADER.size), y = W * .05;
+      let k = inkFor({ x: W * .2, y: 0, w: W * .6, h: y + size * 2 });
+      glowOn(k.light); drawCaps(W / 2, y, size, k.ink);
+      const lh = W * .042, ly = H - W * .065 - lh;
+      k = inkFor({ x: 0, y: ly - W * .02, w: W * .4, h: lh + W * .04 });
+      glowOn(k.light); drawLogo(W * .065, ly, lh, 'left', k.logoInk);
+    } else { // logo top-centre with the header under it
+      const k = inkFor({ x: W * .2, y: 0, w: W * .6, h: Math.min(H, headerBottom(W) + W * .02) });
+      glowOn(k.light);
+      const lt = W * HEADER.top;
+      drawLogo(W / 2, lt, W * HEADER.logoH, 'center', k.logoInk);
+      drawCaps(W / 2, lt + W * (HEADER.logoH + HEADER.gap), Math.round(W * HEADER.size), k.ink);
     }
     ctx.restore();
   }
@@ -1029,8 +1049,9 @@
         return out.sort((p, q) => q.v - p.v).slice(0, 3).map((o) => ({ pos: o.b / n, k: Math.max(.35, Math.min(1.2, o.v / 3)) }));
       };
       const hz = scan(true), vt = scan(false);
-      // The series' sheet is always folded at ~44% down and ~34% across: keep those folds (as strong
-      // as the reference shows them) and add any other crease this reference has.
+      if (!hz.length && !vt.length) return (ref._folds = null); // no folded page in this reference → no folds
+      // A folded sheet in this series is folded at ~44% down and ~34% across: keep both folds (as
+      // strong as the reference shows them) even when one is too faint to find, plus any other crease.
       const strength = [...hz, ...vt].reduce((a, f) => Math.max(a, f.k), 0) || .8;
       if (!hz.some((f) => Math.abs(f.pos - .445) < .03)) hz.push({ pos: .445, k: strength });
       if (!vt.some((f) => Math.abs(f.pos - .335) < .03)) vt.push({ pos: .335, k: strength * .6 });
@@ -1038,10 +1059,11 @@
       return (ref._folds = { h: hz, v: vt, key });
     } catch { return (ref._folds = null); }
   }
-  // Every idea that follows a reference gets the reference's folded-page print look, laid over
+  // Only when the reference itself is a folded page: every idea from it gets that look, laid over
   // the whole print (photo, whisper, logo and header) exactly like a real folded sheet.
   function foldPrint(ctx, W, H, ref) {
     const folds = refFolds(ref);
+    if (!folds) return; // the reference has no folded-page look
     ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .58;
     ctx.drawImage(paperTexture(W, H, folds), 0, 0); ctx.restore();
   }
@@ -1052,7 +1074,7 @@
     const ctx = c.getContext('2d');
     ctx.drawImage(bmp, 0, 0);
     bmp.close && bmp.close();
-    stampHeader(ctx, c.width, c.height, logo, brand, ref);
+    stampHeader(ctx, c.width, c.height, logo, brand, ref, blob.brandOpt); // a series design says where its logo and header go
     if (fold) foldPrint(ctx, c.width, c.height, ref);
     return toJpeg(c);
   }
@@ -3431,6 +3453,7 @@
 
   // Fine folded-paper texture (blended over the photo), cached per size.
   const paperCache = new Map();
+  const NO_FOLDS = { h: [], v: [], key: 'none' };
   function paperTexture(W, H, folds) {
     const k = `${W}x${H}|${folds ? folds.key : 'std'}`;
     if (paperCache.has(k)) return paperCache.get(k);
@@ -4193,7 +4216,8 @@
   const NATURE_SCENES = ['flowers frosted glass', 'mountain peak above clouds', 'sunflower field sunset', 'sunset field sun flare',
     'misty lake morning', 'foggy forest sunrise', 'golden wheat field', 'cherry blossom branch', 'calm sea dawn', 'dew drops flower',
     'lotus pond', 'clouds mountains', 'lavender field sunset', 'soft pink roses', 'meadow golden hour', 'snowy mountains morning',
-    'sunrise over hills', 'pastel sky clouds', 'misty valley', 'white flowers soft light'];
+    'sunrise over hills', 'pastel sky clouds', 'misty valley', 'white flowers soft light',
+    'white tulip petals close up', 'pink flower petals', 'daisy flowers meadow', 'sea sunset waves'];
   state.nature = { text: '', stock: [], round: 0, seen: new Set(), scenes: NATURE_SCENES };
   // Scenes that express the whisper's meaning come first, then calm nature in general.
   const MEANING_SCENES = [
@@ -4370,7 +4394,7 @@
     const tex = Math.max(clampN(bg && bg.texture, 0, 1), type === 'paper' ? .5 : type === 'watercolor' ? .35 : 0);
     if (tex > 0) {
       ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = tex * .7;
-      ctx.drawImage(paperTexture(W, H), 0, 0); ctx.restore();
+      ctx.drawImage(paperTexture(W, H, NO_FOLDS), 0, 0); ctx.restore(); // paper grain only — folds come only from a folded reference
     }
   }
 
@@ -4617,7 +4641,8 @@
 
     // 6. fixed labels copied from the template (attribution, website, handle) — never on the person
     const brandWords = /shrimad|rajchandra|mission|dharampur|whisper/i; // the logo and header come from the reference itself, never typed
-    for (const lab of (sp.labels || []).filter((l) => !brandWords.test(l.text || ''))) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
+    const signature = /sadguru|gurudev|bapa|^\s*[~\-–—]/i; // no "~ Sadguru" sign-off under the whisper
+    for (const lab of (sp.labels || []).filter((l) => !brandWords.test(l.text || '') && !signature.test((l.text || '').replace(/whispers?/i, '')))) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
     return toJpeg(c);
   }
 
@@ -4898,6 +4923,439 @@
     return toJpeg(c);
   }
 
+  // ---------------------------------------------------------------------------
+  // Series templates — the monthly sample designs, used when no reference is ticked.
+  // Each is a whole look (background, card, type, colours, and where the logo and
+  // header go), varied by palette, photo and alignment so every idea is new.
+  // ---------------------------------------------------------------------------
+  const srnd = (seed) => {
+    let a = [...String(seed)].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 2654435761) >>> 0, 1779033703);
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  };
+  const SERIES_FONTS = {
+    fraunces: { family: 'Fraunces', light: 400, bold: 700, emStyle: 'normal' },
+    poppinsB: { family: 'Poppins', light: 400, bold: 600, emStyle: 'normal' },
+    jostB: { family: 'Jost', light: 400, bold: 600, emStyle: 'normal' },
+  };
+  const seriesFont = (id) => SERIES_FONTS[id] || STYLE_FONTS[id];
+  let grainTile = null;
+  function fineGrain(ctx, W, H, a = .05) { // very fine, light grain — texture, not noise
+    if (!grainTile) {
+      grainTile = document.createElement('canvas'); grainTile.width = grainTile.height = 256;
+      const x = grainTile.getContext('2d'), d = x.createImageData(256, 256);
+      for (let i = 0; i < d.data.length; i += 4) { const g = 128 + (Math.random() - .5) * 80; d.data[i] = d.data[i + 1] = d.data[i + 2] = g; d.data[i + 3] = 255; }
+      x.putImageData(d, 0, 0);
+    }
+    ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = a;
+    ctx.fillStyle = ctx.createPattern(grainTile, 'repeat'); ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+  // Paint at quarter size with a margin, blur, and scale up: smooth colour fields, quickly.
+  function softLayer(W, H, blur, draw) {
+    const k = .25, P = blur * 2.5;
+    const c = document.createElement('canvas'); c.width = Math.ceil((W + 2 * P) * k); c.height = Math.ceil((H + 2 * P) * k);
+    const x = c.getContext('2d'); x.scale(k, k); x.translate(P, P); draw(x, P);
+    const b = document.createElement('canvas'); b.width = c.width; b.height = c.height;
+    const y = b.getContext('2d'); y.filter = `blur(${Math.max(.5, blur * k)}px)`; y.drawImage(c, 0, 0);
+    const o = document.createElement('canvas'); o.width = W; o.height = H;
+    const z = o.getContext('2d'); z.imageSmoothingQuality = 'high'; z.drawImage(b, P * k, P * k, W * k, H * k, 0, 0, W, H);
+    return o;
+  }
+  const pickInk = (c, box, dark, light = '#ffffff') => (regionLum(c, box) < 150 ? light : dark);
+  const textGlow = (ctx, W, on) => { ctx.shadowColor = on ? 'rgba(0,0,0,.32)' : 'transparent'; ctx.shadowBlur = on ? W * .008 : 0; ctx.shadowOffsetY = on ? W * .0012 : 0; };
+  const lineBoxes = (L, x, y, w, align, lh) => L.lines.map((ln, li) => { // where drawRich puts each line
+    const lw = ln.words.reduce((s, wd) => s + wd.w, 0) + Math.max(0, ln.words.length - 1) * L.sp;
+    return { x: align === 'center' ? x + (w - lw) / 2 : align === 'right' ? x + w - lw : x, y: y + li * L.size * lh, w: lw, h: L.size };
+  });
+  function swirlField(x, P, W, H, cols, r) { // flowing ribbons of colour (blurred afterwards)
+    x.fillStyle = cols[0]; x.fillRect(-P, -P, W + 2 * P, H + 2 * P);
+    x.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      x.strokeStyle = cols[1 + (i % (cols.length - 1))]; x.globalAlpha = .55 + r() * .35; x.lineWidth = W * (.07 + r() * .16);
+      const y0 = H * r();
+      x.beginPath(); x.moveTo(-W * .25, y0);
+      x.bezierCurveTo(W * (.15 + r() * .3), y0 + H * (r() - .5) * 1.1, W * (.5 + r() * .3), y0 + H * (r() - .5) * 1.1, W * 1.25, H * r());
+      x.stroke();
+    }
+    x.globalAlpha = 1;
+  }
+  function tornPath(ctx, x, y, w, h, r, W) { // paper torn along the top and bottom
+    ctx.beginPath();
+    const st = W * .012;
+    ctx.moveTo(x, y + (r() - .5) * W * .01);
+    for (let px = x + st; px < x + w; px += st * (.6 + r() * .8)) ctx.lineTo(px, y + (r() - .5) * W * .012);
+    ctx.lineTo(x + w, y + (r() - .5) * W * .01);
+    ctx.lineTo(x + w + (r() - .5) * W * .004, y + h * .5);
+    ctx.lineTo(x + w, y + h + (r() - .5) * W * .012);
+    for (let px = x + w - st; px > x; px -= st * (.6 + r() * .8)) ctx.lineTo(px, y + h + (r() - .5) * W * .016);
+    ctx.lineTo(x, y + h + (r() - .5) * W * .012);
+    ctx.lineTo(x + (r() - .5) * W * .004, y + h * .5);
+    ctx.closePath();
+  }
+  function tape(ctx, cx, cy, w, h, ang, W) { // a strip of masking tape with nicked ends
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(-w / 2, -h / 2);
+    for (let i = 1; i <= 4; i++) ctx.lineTo(-w / 2 + (i % 2 ? W * .006 : 0), -h / 2 + h * i / 4);
+    ctx.lineTo(w / 2, h / 2);
+    for (let i = 1; i <= 4; i++) ctx.lineTo(w / 2 - (i % 2 ? W * .006 : 0), h / 2 - h * i / 4);
+    ctx.closePath();
+    ctx.shadowColor = 'rgba(0,0,0,.12)'; ctx.shadowBlur = W * .006; ctx.shadowOffsetY = W * .002;
+    ctx.fillStyle = 'rgba(234,224,198,.86)'; ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(-w / 2, -h / 2, w, h * .35);
+    ctx.restore();
+  }
+  function notesIcons(ctx, x, y, s, col, W) { // undo, redo, share, more — right-aligned at x
+    ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = Math.max(2, W * .0045); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const gap = s * 1.9;
+    // more: circle with three dots
+    let cx = x - s / 2;
+    ctx.beginPath(); ctx.arc(cx, y, s * .5, 0, Math.PI * 2); ctx.stroke();
+    for (const d of [-1, 0, 1]) { ctx.beginPath(); ctx.arc(cx + d * s * .2, y, s * .055, 0, Math.PI * 2); ctx.fill(); }
+    // share: box with an arrow up
+    cx -= gap;
+    ctx.beginPath(); ctx.moveTo(cx - s * .2, y - s * .08); ctx.lineTo(cx - s * .38, y - s * .08); ctx.lineTo(cx - s * .38, y + s * .5); ctx.lineTo(cx + s * .38, y + s * .5); ctx.lineTo(cx + s * .38, y - s * .08); ctx.lineTo(cx + s * .2, y - s * .08); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, y + s * .22); ctx.lineTo(cx, y - s * .55); ctx.moveTo(cx - s * .2, y - s * .35); ctx.lineTo(cx, y - s * .55); ctx.lineTo(cx + s * .2, y - s * .35); ctx.stroke();
+    // redo, then undo: a curved arrow
+    for (const dir of [1, -1]) {
+      cx -= gap;
+      ctx.beginPath(); ctx.arc(cx, y + s * .12, s * .34, dir > 0 ? Math.PI * 1.05 : -Math.PI * .05, dir > 0 ? Math.PI * 1.95 : Math.PI * -.95, dir < 0); ctx.stroke();
+      const hx = cx + dir * s * .34, hy = y + s * .12;
+      ctx.beginPath(); ctx.moveTo(hx - dir * s * .16, hy - s * .04); ctx.lineTo(hx, hy + s * .14); ctx.lineTo(hx + dir * s * .14, hy - s * .06); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Colour palettes, each built from one hue: pale ground, muted wall, deep wall, vivid
+  // colours, a complementary soft tone, and dark inks — any palette fits any background.
+  const hsl = (h, s, l) => {
+    h = ((h % 360) + 360) % 360;
+    const a = s * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return toHex([f(0) * 255, f(8) * 255, f(4) * 255]);
+  };
+  const makePal = (h, name = '') => ({
+    h, name, light: hsl(h, .6, .93), wall: hsl(h, .3, .83), deep: hsl(h, .42, .27),
+    a: hsl(h, .8, .55), b: hsl(h + 25, .9, .72), c: hsl(h - 20, .75, .62), soft: hsl(((h + 170) % 360 > 55 && (h + 170) % 360 < 160) ? 32 : h + 170, .75, .83), // complementary pastel (never a sour green-yellow)
+    ink: hsl(h, .45, .15), ink2: hsl(h, .6, .25), glow: hsl(h + 15, .9, .8), hl: hsl(h, .95, .86),
+  });
+  const SERIES_PALS = [['Saffron', 28], ['Marigold', 42], ['Rose', 350], ['Coral', 10], ['Lilac', 275],
+    ['Indigo', 230], ['Sky', 205], ['Teal', 175], ['Sage', 120], ['Olive', 65]].map(([n, h]) => makePal(h, n));
+  function palFromImage(im) { // the photo's own main hue
+    if (im._pal) return im._pal;
+    let hx = 0, hy = 0;
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 16;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im.img, 0, 0, 16, 16);
+      const d = x.getImageData(0, 0, 16, 16).data;
+      for (let i = 0; i < d.length; i += 4) { const [h, s, l] = toHsl([d[i], d[i + 1], d[i + 2]]); const w = s * (1 - Math.abs(l - .5) * 2); hx += Math.cos(h * Math.PI / 180) * w; hy += Math.sin(h * Math.PI / 180) * w; }
+    } catch { /* default hue */ }
+    const h = hx || hy ? (Math.atan2(hy, hx) * 180 / Math.PI + 360) % 360 : 30;
+    return (im._pal = makePal(h, 'photo'));
+  }
+
+  // Backgrounds: painted (in any palette) or a photo.
+  const SERIES_PAINTS = {
+    glow: { name: 'Colour glow', paint(S) {
+      const { ctx, W, H, rnd, pal } = S, alt = rnd() < .5;
+      const spots = alt ? [[.22, .28, .4], [.82, .74, .44], [.58, .46, .28], [.12, .86, .26]] : [[.5, .5, .38], [.16, .16, .3], [.88, .86, .36], [.88, .12, .2]];
+      const cols = [pal.a, pal.b, pal.c, rnd() < .5 ? pal.soft : pal.b];
+      ctx.drawImage(softLayer(W, H, W * .1, (x, P) => {
+        x.fillStyle = pal.light; x.fillRect(-P, -P, W + 2 * P, H + 2 * P);
+        spots.forEach(([sx, sy, r], i) => {
+          const col = cols[i], R = W * (r + rnd() * .08), gx = W * (sx + (rnd() - .5) * .12), gy = H * (sy + (rnd() - .5) * .1);
+          const g = x.createRadialGradient(gx, gy, 0, gx, gy, R);
+          g.addColorStop(0, col); g.addColorStop(.55, rgba(col, .8)); g.addColorStop(1, rgba(col, 0));
+          x.fillStyle = g; x.beginPath(); x.arc(gx, gy, R, 0, Math.PI * 2); x.fill();
+        });
+      }), 0, 0);
+      if (rnd() < .6) {
+        ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = Math.max(1.5, W * .0018);
+        for (let i = 0; i < 2; i++) { ctx.beginPath(); ctx.arc(W * (alt ? .1 : .9), H * (i ? .9 : .1), W * (.26 + i * .12 + rnd() * .05), 0, Math.PI * 2); ctx.stroke(); }
+        ctx.restore();
+      }
+      fineGrain(ctx, W, H, .05);
+    } },
+    leaves: { name: 'Leaf shadow', paint(S) { paintWall(S); leafShadow(S); fineGrain(S.ctx, S.W, S.H, .035); } },
+    window: { name: 'Window light', paint(S) { paintWall(S); windowLight(S); fineGrain(S.ctx, S.W, S.H, .035); } },
+    plaster: { name: 'Painted wall', dark: true, paint(S) {
+      const { ctx, W, H, rnd, pal } = S, base = hexRgb(pal.deep);
+      ctx.drawImage(softLayer(W, H, W * .014, (x, P) => {
+        x.fillStyle = pal.deep; x.fillRect(-P, -P, W + 2 * P, H + 2 * P);
+        for (let i = 0; i < 320; i++) {
+          x.fillStyle = toHex(i % 2 ? lighten(base, .1) : darken(base, .12)); x.globalAlpha = .25 + rnd() * .35;
+          x.beginPath(); x.arc(rnd() * W, rnd() * H, W * (.008 + rnd() * .05), 0, Math.PI * 2); x.fill();
+        }
+        x.globalAlpha = 1;
+      }), 0, 0);
+      fineGrain(ctx, W, H, .1);
+      const lx = rnd() < .5 ? .2 : .8, lg = ctx.createRadialGradient(W * lx, H * .12, 0, W * lx, H * .12, W * 1.1);
+      lg.addColorStop(0, 'rgba(255,255,255,.14)'); lg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+      const vg = ctx.createRadialGradient(W / 2, H / 2, W * .35, W / 2, H / 2, Math.hypot(W, H) * .62);
+      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.3)');
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    } },
+    gradient: { name: 'Gradient', paint(S) {
+      const { ctx, W, H, rnd, pal } = S, flip = rnd() < .5;
+      const g = ctx.createLinearGradient(flip ? W : 0, 0, flip ? 0 : W, H);
+      g.addColorStop(0, pal.a); g.addColorStop(1, rnd() < .5 ? pal.b : pal.soft);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(softLayer(W, H, W * .12, (x) => { x.fillStyle = rgba(pal.b, .7); x.beginPath(); x.arc(W * (.2 + rnd() * .6), H * (.15 + rnd() * .7), W * .35, 0, Math.PI * 2); x.fill(); }), 0, 0);
+      fineGrain(ctx, W, H, .04);
+    } },
+    swirl: { name: 'Colour swirl', paint(S) {
+      const { ctx, W, H, pal } = S, seed = S.rnd();
+      ctx.drawImage(softLayer(W, H, W * .06, (x, P) => swirlField(x, P, W, H, [pal.a, pal.soft, pal.c], srnd(seed))), 0, 0);
+      fineGrain(ctx, W, H, .04);
+    } },
+  };
+  function paintWall(S) {
+    const { ctx, W, H, pal } = S, base = hexRgb(pal.wall), g = ctx.createLinearGradient(0, 0, W * .5, H);
+    g.addColorStop(0, toHex(lighten(base, .22))); g.addColorStop(1, toHex(darken(base, .07)));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  function leafShadow(S) {
+    const { ctx, W, H, pal } = S, shade = toHex(darken(hexRgb(pal.wall), .55)), seed = S.rnd();
+    const leaves = (x) => {
+      const r = srnd(seed), right = r() < .5;
+      x.fillStyle = shade; x.strokeStyle = shade; x.lineCap = 'round';
+      for (let b = 0; b < 3; b++) {
+        const sx = right ? W * 1.05 : -W * .05, sy = H * (-.05 + r() * .4);
+        const ex = right ? W * (.3 + r() * .25) : W * (.45 + r() * .25), ey = sy + H * (.12 + r() * .3);
+        const c1x = (sx + ex) / 2 + (r() - .5) * W * .3, c1y = (sy + ey) / 2 + (r() - .5) * H * .2;
+        x.lineWidth = W * .006; x.beginPath(); x.moveTo(sx, sy); x.quadraticCurveTo(c1x, c1y, ex, ey); x.stroke();
+        const n = 9 + Math.floor(r() * 6);
+        for (let i = 1; i <= n; i++) {
+          const t = i / (n + 1), px = (1 - t) ** 2 * sx + 2 * (1 - t) * t * c1x + t * t * ex, py = (1 - t) ** 2 * sy + 2 * (1 - t) * t * c1y + t * t * ey;
+          const ang = Math.atan2(ey - sy, ex - sx) + (i % 2 ? 1 : -1) * (.55 + r() * .5), len = W * (.045 + r() * .04);
+          x.save(); x.translate(px, py); x.rotate(ang); x.beginPath(); x.ellipse(len * .55, 0, len * .55, len * .19, 0, 0, Math.PI * 2); x.fill(); x.restore();
+        }
+      }
+    };
+    ctx.save(); ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = .16; ctx.drawImage(softLayer(W, H, W * .03, (x, P) => { x.fillStyle = '#fff'; x.fillRect(-P, -P, W + 2 * P, H + 2 * P); leaves(x); }), 0, 0);
+    ctx.globalAlpha = .22; ctx.drawImage(softLayer(W, H, W * .006, (x, P) => { x.fillStyle = '#fff'; x.fillRect(-P, -P, W + 2 * P, H + 2 * P); leaves(x); }), 0, 0);
+    ctx.restore();
+  }
+  function windowLight(S) {
+    const { ctx, W, H, pal, rnd } = S, shade = toHex(darken(hexRgb(pal.wall), .55));
+    ctx.fillStyle = rgba(shade, .12); ctx.fillRect(0, 0, W, H);
+    const x0 = W * (.08 + rnd() * .25), y0 = H * (.05 + rnd() * .1), pw = W * .24, ph = H * .26, sk = W * (rnd() < .5 ? .16 : -.12), gp = W * .028;
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(softLayer(W, H, W * .012, (x, P) => {
+      x.fillStyle = '#000'; x.fillRect(-P, -P, W + 2 * P, H + 2 * P);
+      x.fillStyle = 'rgba(255,238,214,.55)';
+      for (const [cx, cy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const px = x0 + cx * (pw + gp) + cy * (sk + gp * .5), py = y0 + cy * (ph + gp);
+        x.beginPath(); x.moveTo(px, py); x.lineTo(px + pw, py); x.lineTo(px + pw + sk, py + ph); x.lineTo(px + sk, py + ph); x.closePath(); x.fill();
+      }
+    }), 0, 0);
+    ctx.restore();
+  }
+  // Ink for words over a spot: white on dark (cream on a painted wall), the palette's dark ink on light.
+  const inkOn = (S, box) => (regionLum(S.c, box) < 150
+    ? (S.im.dark ? { ink: '#f4ead4', em: '#f5d797', light: true } : { ink: '#ffffff', em: S.pal.glow, light: true })
+    : { ink: S.pal.ink, em: S.pal.ink2, light: false });
+  function shadeBehind(S, box, fromBottom) { // photos only: a soft shade from the nearest edge when the spot is mid-bright
+    if (S.im.gen) return;
+    const lum = regionLum(S.c, box);
+    if (lum <= 105 || lum >= 180) return;
+    const { ctx, W, H } = S, end = fromBottom ? box.y - H * .14 : box.y + box.h + H * .14, g = ctx.createLinearGradient(0, fromBottom ? H : 0, 0, end);
+    g.addColorStop(0, 'rgba(12,16,26,.45)'); g.addColorStop(1, 'rgba(12,16,26,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, Math.min(fromBottom ? H : 0, end), W, Math.abs(end - (fromBottom ? H : 0)));
+  }
+
+  // Layouts (from the monthly samples) — each one works on any background above.
+  const SERIES = [
+    { id: 'title', name: 'Open title', fonts: ['playfair', 'lora', 'fraunces', 'cormorant'], draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(alt ? .62 : .4);
+      const tw = W * .8, tx = W * .1, t = S.fit(tw, H * .3, .058, .03, 1.28);
+      const ty = alt ? H * .87 - t.h : headerBottom(W) + W * .06, box = { x: tx, y: ty, w: tw, h: t.h };
+      shadeBehind(S, box, alt);
+      const k = inkOn(S, box);
+      ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
+      drawRich(ctx, t.L, tx, ty, tw, 'center', S.pf, t.lh, { emColor: k.em });
+      textGlow(ctx, W, false);
+      return { pos: 'top' };
+    } },
+    { id: 'centre', name: 'Centre words', fonts: ['lora', 'playfair', 'fraunces', 'cormorant'], draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(.5);
+      const tw = W * (alt ? .74 : .78), tx = alt ? W * .1 : (W - tw) / 2, t = S.fit(tw, H * .42, .066, .032, 1.24);
+      const ty = clampN((alt ? H * .42 : H / 2) - t.h / 2, W * .14, H - W * .17 - t.h), box = { x: tx, y: ty, w: tw, h: t.h };
+      if (!S.im.gen && regionLum(S.c, box) > 105 && regionLum(S.c, box) < 180) { S.ctx.fillStyle = 'rgba(12,16,26,.3)'; S.ctx.fillRect(0, 0, W, H); }
+      const k = inkOn(S, box);
+      ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
+      drawRich(ctx, t.L, tx, ty, tw, alt ? 'left' : 'center', S.pf, t.lh, { emColor: k.em });
+      textGlow(ctx, W, false);
+      return { pos: 'split' };
+    } },
+    { id: 'quote', name: 'Quote', fonts: ['poppins', 'jost', 'fraunces', 'lora'], draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(.5);
+      const tw = W * .78, tx = alt ? (W - tw) / 2 : W * .11, qs = W * .13;
+      const t = S.fit(tw, H * .38, .05, .028, 1.4);
+      const ty = clampN(H * .5 - t.h / 2 + qs * .3, W * .12 + qs * .7, H - W * .16 - t.h), box = { x: tx, y: ty - qs * .8, w: tw, h: t.h + qs * .8 };
+      if (!S.im.gen && regionLum(S.c, box) > 105 && regionLum(S.c, box) < 180) { ctx.fillStyle = 'rgba(12,16,26,.32)'; ctx.fillRect(0, 0, W, H); }
+      const k = inkOn(S, box);
+      ctx.fillStyle = rgba(k.ink, .6); ctx.font = `500 ${qs}px "Playfair Display"`; ctx.textBaseline = 'top'; ctx.textAlign = alt ? 'center' : 'left';
+      ctx.fillText('“', alt ? W / 2 : tx - W * .01, ty - qs * .78); ctx.textAlign = 'left';
+      ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
+      drawRich(ctx, t.L, tx, ty, tw, alt ? 'center' : 'left', S.pf, t.lh, { emColor: k.em });
+      textGlow(ctx, W, false);
+      return { pos: 'split' };
+    } },
+    { id: 'petal', name: 'Soft wash', fonts: ['fraunces', 'playfair', 'lora'], skip: (im) => im.dark || im.paintId === 'swirl', draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(.5, alt ? .7 : .5);
+      const g = ctx.createLinearGradient(0, 0, W, 0);
+      g.addColorStop(0, 'rgba(255,250,248,.82)'); g.addColorStop(.6, 'rgba(255,250,248,.55)'); g.addColorStop(1, 'rgba(255,250,248,.12)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const tx = W * .09, tw = W * .66, t = S.fit(tw, H * .42, .062, .03, 1.24);
+      const ty = clampN(H * .32 - t.h * .2, W * .14, H - W * .17 - t.h);
+      if (regionLum(S.c, { x: tx, y: ty, w: tw, h: t.h }) < 185) { ctx.fillStyle = 'rgba(255,250,248,.4)'; ctx.fillRect(0, 0, W, H); }
+      const ink = alt ? S.pal.ink2 : '#6b1e2b';
+      ctx.fillStyle = ink;
+      drawRich(ctx, t.L, tx, ty, tw, 'left', S.pf, t.lh);
+      return { pos: 'split', ink };
+    } },
+    { id: 'note', name: 'Torn note', fonts: ['poppinsB', 'fraunces', 'lora'], draw(S) {
+      const { ctx, W, H, im, rnd, alt } = S;
+      S.bg(.5);
+      const nw = W * .76, nx = (W - nw) / 2, pad = W * .07, bh = W * .095;
+      const t = S.fit(nw - 2 * pad, H * .4, .048, .027, 1.45);
+      const nh = pad * .8 + bh + W * .035 + t.h + pad, ny = clampN((H - nh) / 2, W * .06, H - nh - W * .06);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .03; ctx.shadowOffsetY = W * .01;
+      tornPath(ctx, nx, ny, nw, nh, srnd(`${im.id}|${alt}`), W);
+      ctx.fillStyle = rnd() < .5 ? '#f7f1e4' : toHex(mix(hexRgb(S.pal.light), [250, 246, 238], .5)); ctx.fill();
+      ctx.shadowColor = 'transparent'; ctx.clip();
+      ctx.filter = `blur(${W * .008}px)`; // soft crumple creases
+      for (let i = 0; i < 9; i++) {
+        ctx.strokeStyle = i % 2 ? 'rgba(120,100,70,.07)' : 'rgba(255,255,255,.5)'; ctx.lineWidth = W * (.01 + rnd() * .02);
+        ctx.beginPath(); ctx.moveTo(nx + rnd() * nw, ny - W * .02); ctx.lineTo(nx + rnd() * nw, ny + nh + W * .02); ctx.stroke();
+      }
+      ctx.filter = 'none';
+      fineGrain(ctx, W, H, .05);
+      ctx.restore();
+      if (alt) { tape(ctx, nx + W * .02, ny + W * .01, W * .18, W * .05, -.7, W); tape(ctx, nx + nw - W * .02, ny + W * .01, W * .18, W * .05, .7, W); }
+      else tape(ctx, W / 2, ny + W * .004, W * .22, W * .055, (rnd() - .5) * .12, W);
+      const ink = rnd() < .5 ? '#6b1e2b' : S.pal.ink2, ty = ny + pad * .8 + bh + W * .035;
+      ctx.fillStyle = ink;
+      drawRich(ctx, t.L, nx + pad, ty, nw - 2 * pad, 'center', S.pf, t.lh);
+      return { pos: 'note', box: { x: nx, y: ny + pad * .8, w: nw }, ink, logoInk: ink };
+    } },
+    { id: 'phone', name: 'Phone note', fonts: ['lora', 'fraunces', 'poppinsB'], draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(.5);
+      const cw = W * .84, cx = (W - cw) / 2, pad = W * .065, tb = W * .11;
+      const t = S.fit(cw - 2 * pad, H * .46, .054, .03, 1.5);
+      const ch = tb + pad * .5 + t.h + pad * 1.1, cy = clampN((H - ch) / 2, W * .13, H - ch - W * .14);
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.2)'; ctx.shadowBlur = W * .045; ctx.shadowOffsetY = W * .014;
+      roundRect(ctx, cx, cy, cw, ch, W * .045); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.restore();
+      const yel = '#e2a400', my = cy + tb * .55;
+      ctx.save(); ctx.strokeStyle = yel; ctx.lineWidth = Math.max(2, W * .0055); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(cx + pad + W * .016, my - W * .02); ctx.lineTo(cx + pad, my); ctx.lineTo(cx + pad + W * .016, my + W * .02); ctx.stroke(); ctx.restore();
+      ctx.fillStyle = yel; ctx.font = `500 ${Math.round(W * .036)}px Inter`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.fillText('Notes', cx + pad + W * .03, my);
+      notesIcons(ctx, cx + cw - pad, my, W * .04, yel, W);
+      const tx = cx + pad, tw = cw - 2 * pad, ty = cy + tb + pad * .5;
+      const boxes = lineBoxes(t.L, tx, ty, tw, 'center', t.lh), p = t.L.size * .12;
+      ctx.fillStyle = alt ? S.pal.hl : '#fff0a3';
+      for (const b of boxes) ctx.fillRect(b.x - p, b.y - p * .2, b.w + 2 * p, b.h * 1.2);
+      const f = boxes[0], l = boxes[boxes.length - 1]; // selection handles
+      ctx.strokeStyle = yel; ctx.fillStyle = yel; ctx.lineWidth = Math.max(2, W * .003);
+      ctx.beginPath(); ctx.moveTo(f.x - p, f.y - p * .2); ctx.lineTo(f.x - p, f.y + f.h); ctx.stroke(); ctx.beginPath(); ctx.arc(f.x - p, f.y - p * .2, W * .008, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(l.x + l.w + p, l.y - p * .2); ctx.lineTo(l.x + l.w + p, l.y + l.h); ctx.stroke(); ctx.beginPath(); ctx.arc(l.x + l.w + p, l.y + l.h, W * .008, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2a2520';
+      drawRich(ctx, t.L, tx, ty, tw, 'center', S.pf, t.lh);
+      return { pos: 'split' };
+    } },
+    { id: 'glass', name: 'Glass card', fonts: ['jostB', 'poppinsB', 'playfair'], draw(S) {
+      const { ctx, W, H, alt } = S;
+      S.bg(alt ? .65 : .5);
+      if (!S.im.gen) { ctx.fillStyle = 'rgba(8,12,24,.26)'; ctx.fillRect(0, 0, W, H); }
+      const cw = W * .8, cx = W * .1, pad = W * .07, qh = W * .085;
+      const t = S.fit(cw - 2 * pad, H * .42, .054, .03, 1.36);
+      const ch = pad + qh + t.h + pad, cy = clampN((H - ch) / 2 + H * .04, headerBottom(W) + W * .05, H - ch - W * .06);
+      const snap = document.createElement('canvas'); snap.width = W; snap.height = H; snap.getContext('2d').drawImage(S.c, 0, 0);
+      const bright = regionLum(S.c, { x: cx, y: cy, w: cw, h: ch }) > 140;
+      ctx.save(); roundRect(ctx, cx, cy, cw, ch, W * .05); ctx.clip();
+      ctx.filter = `blur(${W * .03}px)`; ctx.drawImage(snap, 0, 0); ctx.filter = 'none';
+      ctx.fillStyle = bright ? rgba(S.pal.ink, .38) : 'rgba(255,255,255,.13)'; ctx.fillRect(cx, cy, cw, ch);
+      ctx.restore();
+      roundRect(ctx, cx, cy, cw, ch, W * .05); ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = Math.max(1.5, W * .0022); ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.font = `500 ${Math.round(W * .14)}px "Playfair Display"`; ctx.textBaseline = 'top'; ctx.textAlign = 'center';
+      ctx.fillText('“', W / 2, cy + pad * .45); ctx.textAlign = 'left';
+      textGlow(ctx, W, true);
+      drawRich(ctx, t.L, cx + pad, cy + pad + qh, cw - 2 * pad, 'center', S.pf, t.lh, { emColor: alt ? S.pal.glow : '#ffd45c' });
+      textGlow(ctx, W, false);
+      return { pos: 'top' };
+    } },
+    { id: 'orb', name: 'Colour orb', fonts: ['playfair', 'fraunces', 'cormorant'], draw(S) {
+      const { ctx, W, H, alt } = S, seed = S.rnd(), p2 = S.pal;
+      S.bg(.5);
+      const r = W * .26, ox = alt ? W * .4 : W * .6, oy = headerBottom(W) + W * .06 + r;
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = W * .05; ctx.shadowOffsetY = W * .016;
+      ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.fillStyle = p2.soft; ctx.fill(); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.clip();
+      ctx.drawImage(softLayer(W, H, W * .018, (x, P) => swirlField(x, P, W, H, [p2.soft, p2.a, p2.b, '#ffffff'], srnd(seed + 1))), 0, 0);
+      const gl = ctx.createRadialGradient(ox - r * .4, oy - r * .45, 0, ox - r * .4, oy - r * .45, r * 1.1);
+      gl.addColorStop(0, 'rgba(255,255,255,.22)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = gl; ctx.fillRect(ox - r, oy - r, 2 * r, 2 * r); ctx.restore();
+      ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = Math.max(1.5, W * .002); ctx.stroke();
+      const ty0 = oy + r + W * .07, maxH = H * .92 - ty0, tw = W * .7, tx = alt ? W * .14 : W * .86 - tw, align = alt ? 'left' : 'right';
+      const t = S.fit(tw, maxH, .056, .026, 1.24);
+      const ty = clampN(ty0 + (maxH - t.h) * .3, ty0, H * .95 - t.h);
+      shadeBehind(S, { x: tx, y: ty, w: tw, h: t.h }, true);
+      const lx = alt ? W * .925 : W * .075, k = inkOn(S, { x: tx, y: ty, w: tw, h: t.h });
+      ctx.fillStyle = k.light ? 'rgba(255,255,255,.8)' : rgba(k.ink, .6); ctx.fillRect(lx, H * .1, Math.max(1.5, W * .0016), H * .8);
+      ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
+      drawRich(ctx, t.L, tx, ty, tw, align, S.pf, t.lh, { emColor: k.em });
+      textGlow(ctx, W, false);
+      return { pos: 'top' };
+    } },
+  ].map((T) => ({ ...T, series: true }));
+
+  // Backgrounds for the layouts: every painted kind in every palette, your photos, and the
+  // realistic nature photos — so layout × background × colour × font gives new mixes.
+  const seriesBgs = new Map();
+  function seriesPainted() {
+    const out = [];
+    for (const [pid, P] of Object.entries(SERIES_PAINTS)) for (const pal of SERIES_PALS) {
+      const id = `sbg-${pid}-${pal.name}`;
+      if (!seriesBgs.has(id)) {
+        const im = { id, name: `${P.name} · ${pal.name}`, gen: true, kind: id, mood: pid, paintId: pid, base: 10, pal, dark: !!P.dark, paint: P.paint };
+        let cv = null;
+        Object.defineProperty(im, 'img', { get() { if (!cv) { cv = document.createElement('canvas'); cv.width = cv.height = 32; const x = cv.getContext('2d'); x.fillStyle = P.dark ? pal.deep : pal.a; x.fillRect(0, 0, 32, 32); } return cv; } });
+        seriesBgs.set(id, im);
+      }
+      out.push(seriesBgs.get(id));
+    }
+    return out;
+  }
+  function seriesImages(T, images) {
+    return [...images, ...state.nature.stock, ...seriesPainted()].filter((im) => !(T.skip && T.skip(im)));
+  }
+  async function renderSeries({ T, im, v, text, W, H }) {
+    const pf = seriesFont(T.fonts[v.f % T.fonts.length]);
+    await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('500 30px Inter')]).catch(() => {});
+    const words = parseWhisper(text), opts = emphasisOptions(words), emph = opts[v.a % opts.length];
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    const fit = (w, h, max, min, lh) => {
+      let L = layoutRich(ctx, words, emph, pf, w, h, Math.round(W * max), Math.round(W * min), lh);
+      if (!L.fits) L = layoutRich(ctx, words, emph, pf, w, h * 1.35, Math.round(W * max), Math.round(W * .02), lh);
+      return { L, lh, h: L.lines.length * L.size * lh };
+    };
+    const S = { W, H, ctx, c, im, pf, alt: v.c % 2, rnd: srnd(`${T.id}|${im.id}|${v.c}|${v.f}`), fit };
+    S.pal = im.pal || palFromImage(im);
+    S.bg = (ay = .5, ax = .5) => { if (im.paint) im.paint(S); else drawCover(ctx, im.img, 0, 0, W, H, ax, ay); };
+    const brandOpt = T.draw(S) || { pos: 'top' };
+    const blob = await toJpeg(c);
+    blob.brandOpt = brandOpt;
+    return blob;
+  }
+
   // Built-in Sadguru Whispers pattern, used when no reference is ticked. Its colours
   // come from your first photo (or a soft sky palette when there are no photos).
   const defaultPats = new Map();
@@ -4923,6 +5381,7 @@
         for (const mood of BG_MOODS) ims.push(genBackground(pat, kind, mood, W, H));
       }
       const PLACES = ['bottom', 'top', 'side'], hash = (t) => [...t].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+      for (const T of SERIES) for (const im of seriesImages(T, images)) sources.push({ kind: 'pattern', style: T, pat, im }); // the sample designs, month by month
       for (const style of DESIGN_STYLES) for (const im of ims) sources.push({ kind: 'pattern', style, pat, im, place: PLACES[hash(`${style.id}|${im.id}`) % 3], extra: (images.length > 0 || state.nature.stock.length > 0) && im.gen && !im.photoLook });
       return sources;
     }
@@ -5044,11 +5503,16 @@
       }
       return { score, cat: src.idx === 0 ? `ai-template:${src.im.id}` : src.spec.uses_photo ? 'ai-photo' : 'ai-design', lid: src.idx === 0 && !src.im.none ? `ai0:${src.im.id}` : `ai${src.idx}`, theme: src.im.none ? null : src.im.id };
     }
+    if (src.kind === 'pattern' && src.style && src.style.series) { // the sample designs lead, each one in turn
+      const im = src.im, key = im.gen ? im.kind : im.id;
+      const score = 13 + (im.nature ? ((im.aiScore ?? 6) - 7) * .6 : im.gen ? -.5 : 1.5); // your photos, then nature photos, then painted
+      return { score, cat: im.paintId || 'photo', lid: src.style.id, theme: key, pair: `${src.style.id}|${key}`, place: im.pal ? im.pal.name : 'photo' };
+    }
     if (src.kind === 'pattern' && src.style) { // vary style, image and colour mood
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
       const im = src.im, imgKey = im.gen ? im.kind : im.id;
       const score = im.nature ? 11 + ((im.aiScore ?? 6) - 7) * .8 : im.gen ? (im.photoLook ? im.base + 2 : im.base - (src.extra ? 5 : 0)) : patternFit(im, src.pat, W, H).score + 4;
-      return { score, cat: im.gen && !im.photoLook ? im.mood : 'photo', lid: src.style.id, theme: imgKey, pair: `${src.style.id}|${imgKey}`, place: src.place };
+      return { score: score - 3, cat: im.gen && !im.photoLook ? im.mood : 'photo', lid: src.style.id, theme: imgKey, pair: `${src.style.id}|${imgKey}`, place: src.place };
     }
     if (src.kind === 'pattern') {
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
@@ -5118,6 +5582,16 @@
   function makeJobRaw(src, v, text, brand, logo) {
     const base = slug(text.split(/\s+/).slice(0, 5).join(' '));
     const tag = `${v.a}${v.c}${v.f}`;
+    if (src.kind === 'pattern' && src.style && src.style.series) {
+      const pf = seriesFont(src.style.fonts[v.f % src.style.fonts.length]);
+      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      return {
+        src, text, font: { weight: pf.light, family: pf.family },
+        run: () => renderSeries({ T: src.style, im: src.im, v, text, W, H }),
+        name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
+        label: { layout: src.style.name, style: src.im.name },
+      };
+    }
     if (src.kind === 'pattern' && src.style) {
       const pf = STYLE_FONTS[src.style.font];
       const [W, H] = $('#sizeSelect').value.split('x').map(Number);
@@ -5183,7 +5657,7 @@
   function nextIdea(src, text, offset = 0) {
     let dims, id, arrs = null;
     if (src.kind === 'pattern' && src.style) {
-      dims = [emphasisOptions(parseWhisper(text)).length, src.im.gen ? 1 : PATTERN_TONES.length, 1];
+      dims = [emphasisOptions(parseWhisper(text)).length, src.style.series ? 2 : src.im.gen ? 1 : PATTERN_TONES.length, src.style.series ? src.style.fonts.length : 1];
       id = srcId(src);
     } else if (src.kind === 'pattern') {
       dims = [emphasisOptions(parseWhisper(text)).length * 2, src.spec ? 5 : (src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length), src.spec ? 1 : PATTERN_FONTS.length];
