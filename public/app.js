@@ -948,19 +948,46 @@
     return W * (HEADER.top + HEADER.logoH + HEADER.gap + HEADER.size * 1.25);
   };
   function stampHeader(ctx, W, H, logo, brand, ref, opt) {
+    const o = opt || {};
+    // Never on Pujya Gurudevshri: a logo or header that would touch his face or body moves to the
+    // nearest free spot (clear of the whisper and of each other too).
+    const avoid = o.avoid || [], placed = [];
+    const clear = (b) => {
+      if (!avoid.length || !touches(b, avoid)) { placed.push(b); return b; }
+      const m = W * .03, step = W / 90, pad = W * .012, all = [...avoid, ...(o.text ? [o.text] : []), ...placed];
+      let best = null;
+      for (let y = m; y + b.h <= H - m; y += step) for (let x = m; x + b.w <= W - m; x += step) {
+        const r = { x: x - pad, y: y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
+        const cost = all.reduce((a, q) => a + overlapArea(r, q), 0) * 1e3 + Math.hypot(x - b.x, y - b.y);
+        if (!best || cost < best.cost) best = { x, y, cost };
+      }
+      const nb = best ? { ...b, x: best.x, y: best.y } : b;
+      placed.push(nb);
+      return nb;
+    };
     const br = refBrand(ref);
     if (br && (br.logo || br.title)) { // the reference's own logo and header text, in their own places
-      if (br.title) { const b = placeMark(br.title.box, ref, W, H); try { drawCrispTitle(ctx, br.title, b, brand || 'Sadguru Whispers'); } catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); } }
-      if (br.logo) { const b = placeMark(br.logo.box, ref, W, H); try { drawCrispLogo(ctx, br.logo, b, state.defaultLogo || logo); } catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); } }
+      if (br.title) { const b = clear(placeMark(br.title.box, ref, W, H)); try { drawCrispTitle(ctx, br.title, b, brand || 'Sadguru Whispers'); } catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); } }
+      if (br.logo) { const b = clear(placeMark(br.logo.box, ref, W, H)); try { drawCrispLogo(ctx, br.logo, b, state.defaultLogo || logo); } catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); } }
       return;
     }
-    const o = opt || {};
-    const drawLogo = (x, y, h, align, color) => {
-      if (!logo) return;
+    const logoSize = (h) => {
+      if (!logo) return { w: 0, h: 0 };
       const r = (logo.naturalWidth || logo.width) / (logo.naturalHeight || logo.height);
       let lh = h, lw = lh * r;
       if (lw > W * HEADER.logoMaxW) { lw = W * HEADER.logoMaxW; lh = lw / r; }
+      return { w: lw, h: lh };
+    };
+    const drawLogo = (x, y, h, align, color) => {
+      if (!logo) return;
+      const { w: lw, h: lh } = logoSize(h);
       ctx.drawImage(color ? recolourLogo(logo, color) : logo, align === 'center' ? x - lw / 2 : x, y + (h - lh) / 2, lw, lh);
+    };
+    const capsWidth = (size) => {
+      if (!brand.trim()) return 0;
+      const sp = size * HEADER.spacing;
+      ctx.font = `${HEADER.weight} ${size}px ${HEADER.font}`;
+      return [...brand.toUpperCase()].reduce((s, ch) => s + (ch === ' ' ? size * .9 + sp : ctx.measureText(ch).width + sp), -sp);
     };
     const drawCaps = (cx, y, size, fill) => {
       if (!brand.trim()) return;
@@ -969,7 +996,7 @@
       ctx.textBaseline = 'top';
       const chars = [...brand.toUpperCase()];
       const adv = (ch) => (ch === ' ' ? size * .9 + sp : ctx.measureText(ch).width + sp);
-      let x = cx - chars.reduce((s, ch) => s + adv(ch), -sp) / 2;
+      let x = cx - capsWidth(size) / 2;
       ctx.fillStyle = fill;
       for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, y); x += adv(ch); }
     };
@@ -985,18 +1012,22 @@
       drawLogo(b.x + b.w / 2, b.y, W * .05, 'center', k.logoInk);
       drawCaps(b.x + b.w / 2, b.y + W * .066, Math.round(W * .0165), k.ink);
     } else if (o.pos === 'split') { // header top-centre, logo bottom-left
-      const size = Math.round(W * HEADER.size), y = W * .05;
-      let k = inkFor({ x: W * .2, y: 0, w: W * .6, h: y + size * 2 });
-      glowOn(k.light); drawCaps(W / 2, y, size, k.ink);
-      const lh = W * .042, ly = H - W * .065 - lh;
-      k = inkFor({ x: 0, y: ly - W * .02, w: W * .4, h: lh + W * .04 });
-      glowOn(k.light); drawLogo(W * .065, ly, lh, 'left', k.logoInk);
-    } else { // logo top-centre with the header under it
-      const k = inkFor({ x: W * .2, y: 0, w: W * .6, h: Math.min(H, headerBottom(W) + W * .02) });
+      const size = Math.round(W * HEADER.size), cw = capsWidth(size);
+      if (cw) {
+        const b = clear({ x: (W - cw) / 2, y: W * .05, w: cw, h: size * 1.3 }), k = inkFor(b);
+        glowOn(k.light); drawCaps(b.x + b.w / 2, b.y, size, k.ink);
+      }
+      if (logo) {
+        const lh = W * .042, ls = logoSize(lh), b = clear({ x: W * .065, y: H - W * .065 - lh, w: ls.w, h: lh }), k = inkFor(b);
+        glowOn(k.light); drawLogo(b.x, b.y, lh, 'left', k.logoInk);
+      }
+    } else { // logo top-centre with the header under it, kept together
+      const size = Math.round(W * HEADER.size), lt = W * HEADER.top, ls = logoSize(W * HEADER.logoH);
+      const bw = Math.max(ls.w, capsWidth(size)), bh = W * (HEADER.logoH + HEADER.gap) + size * 1.3;
+      const b = clear({ x: (W - bw) / 2, y: lt, w: bw, h: bh }), k = inkFor(b);
       glowOn(k.light);
-      const lt = W * HEADER.top;
-      drawLogo(W / 2, lt, W * HEADER.logoH, 'center', k.logoInk);
-      drawCaps(W / 2, lt + W * (HEADER.logoH + HEADER.gap), Math.round(W * HEADER.size), k.ink);
+      drawLogo(b.x + bw / 2, b.y, W * HEADER.logoH, 'center', k.logoInk);
+      drawCaps(b.x + bw / 2, b.y + W * (HEADER.logoH + HEADER.gap), size, k.ink);
     }
     ctx.restore();
   }
@@ -1081,6 +1112,8 @@
 
 
   const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+  // Tell stampHeader where Pujya Gurudevshri is (and where the whisper is), so the logo and header keep off him.
+  const withAvoid = (blob, avoid, text) => { if (blob && avoid && avoid.length) blob.brandOpt = { ...(blob.brandOpt || {}), avoid, text }; return blob; };
 
   // Output size follows the template's own proportions (width 1080–2160px).
   function templateSize(tpl) {
@@ -2254,7 +2287,7 @@
     const res = await fetch(`/api/drive?id=${encodeURIComponent(id)}${size ? `&sz=${size}` : ''}`);
     if (!res.ok) throw new Error(await res.text());
     const src = URL.createObjectURL(await res.blob());
-    return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src) };
+    return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src), drive: true };
   }
 
   // A whole Drive folder: every photo is checked with a small preview and kept as a
@@ -2301,6 +2334,7 @@
       for (const c of folder.cands) c.score = photoPickScore(c.im, c.f.name, text);
     }
     if (text && !err) chosen = folder.cands.filter((c) => c.im.aiFit >= FIT_MIN).sort((p, q) => q.score - p.score).slice(0, cap);
+    if (chosen && !chosen.length) chosen = [...folder.cands].sort((p, q) => q.score - p.score).slice(0, Math.min(cap, 3)); // none fit well: still only your Drive photos — the closest ones
     else chosen = [...folder.cands].sort((p, q) => q.score - p.score).slice(0, cap); // no whisper yet / AI unavailable
     const keep = new Set(chosen);
     for (const c of folder.cands) if (c.full) c.full.off = !keep.has(c);
@@ -2321,7 +2355,7 @@
     for (const c of chosen) if (c.full && c.im.peopleText) Object.assign(c.full, { body: c.im.body, face: c.im.face, parts: c.im.parts, aiFit: c.im.aiFit, aiWhy: c.im.aiWhy, peopleText: c.im.peopleText });
     renderImageList();
     folder.text = err ? null : text; // try the AI again next time if it failed
-    folder.result = { ok: chosen.filter((c) => c.full).length, checked: folder.cands.length, byAI: !!text && !err, err };
+    folder.result = { closest: text && !err && !folder.cands.some((c) => c.im.aiFit >= FIT_MIN), ok: chosen.filter((c) => c.full).length, checked: folder.cands.length, byAI: !!text && !err, err };
     return folder.result;
   }
   // Re-check every folder for the current whisper (Generate calls this).
@@ -2329,7 +2363,7 @@
     const notes = [];
     for (const f of state.folders) {
       const r = await syncFolder(f, text);
-      if (r.byAI) notes.push(r.ok ? `${r.ok} of ${r.checked} folder photos suit this whisper` : `none of the ${r.checked} folder photos suit this whisper — using other backgrounds`);
+      if (r.byAI) notes.push(r.closest ? `none of the ${r.checked} folder photos fit closely — using the ${r.ok} closest` : `${r.ok} of ${r.checked} folder photos suit this whisper`);
     }
     return notes;
   }
@@ -2340,7 +2374,7 @@
     return driveBusy;
   }
   const folderNote = (r) => (r.byAI
-    ? (r.ok ? `${r.ok} of ${r.total} folder photos suit this whisper` : `none of the ${r.total} folder photos suit this whisper — other backgrounds will be used`)
+    ? (r.closest ? `none of the ${r.total} folder photos fit closely — using the ${r.ok} closest` : `${r.ok} of ${r.total} folder photos suit this whisper`)
     : `picked the ${r.ok} best of ${r.total} photos in the folder${r.err ? ` (AI unavailable: ${r.err})` : ' — write the whisper first to pick by suitability'}`);
   async function addDriveLinks() {
     const links = $('#driveLinks').value.split(/\s+/).map((l) => l.trim()).filter(Boolean);
@@ -4122,8 +4156,8 @@
     drawRich(ctx, L, g.textX, g.textY, tw, align, pf, lh);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-    // 4. header: the fixed header is added to every idea afterwards (stampHeader)
-    return toJpeg(c);
+    // 4. header: the fixed header is added to every idea afterwards (stampHeader), clear of him
+    return withAvoid(await toJpeg(c), avoid, { x: g.textX, y: g.textY, w: tw, h: L.lines.length * L.size * lh });
   }
 
   // ---------------------------------------------------------------------------
@@ -4643,7 +4677,7 @@
     const brandWords = /shrimad|rajchandra|mission|dharampur|whisper/i; // the logo and header come from the reference itself, never typed
     const signature = /sadguru|gurudev|bapa|^\s*[~\-–—]/i; // no "~ Sadguru" sign-off under the whisper
     for (const lab of (sp.labels || []).filter((l) => !brandWords.test(l.text || '') && !signature.test((l.text || '').replace(/whispers?/i, '')))) placed.push(drawClear(ctx, W, H, avoid, placed, (ctx) => specLine(ctx, lab.text, specBox(lab.box, W, H), lab.align, lab.style, W)).box || placed[0]);
-    return toJpeg(c);
+    return withAvoid(await toJpeg(c), avoid, placed[0]);
   }
 
   // Ask the AI where the person is in each photo (face + whole body) and how well the
@@ -4920,7 +4954,7 @@
     // 4. header text + your logo — never on the person
     const wr = d.card || { x: tx - W * .03, y: ty - W * .03, w: tw + W * .06, h: th + W * .06 };
     if (style.brand && (brand.trim() || logo)) drawClear(ctx, W, H, sg.avoid, [wr], (x) => style.brand(x, d));
-    return toJpeg(c);
+    return withAvoid(await toJpeg(c), sg.avoid, wr);
   }
 
   // ---------------------------------------------------------------------------
@@ -5168,8 +5202,8 @@
     { id: 'title', name: 'Open title', fonts: ['playfair', 'lora', 'fraunces', 'cormorant'], draw(S) {
       const { ctx, W, H, alt } = S;
       S.bg(alt ? .62 : .4);
-      const tw = W * .8, tx = W * .1, t = S.fit(tw, H * .3, .058, .03, 1.28);
-      const ty = alt ? H * .87 - t.h : headerBottom(W) + W * .06, box = { x: tx, y: ty, w: tw, h: t.h };
+      const A = S.A, tw = A.w * (S.person ? .9 : .8), tx = A.x + (A.w - tw) / 2, t = S.fit(tw, Math.min(H * .3, A.h * .9), .058, .03, 1.28);
+      const ty = S.person ? (alt ? A.y + A.h - t.h : A.y) : alt ? H * .87 - t.h : headerBottom(W) + W * .06, box = S.tb = { x: tx, y: ty, w: tw, h: t.h };
       shadeBehind(S, box, alt);
       const k = inkOn(S, box);
       ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
@@ -5180,8 +5214,8 @@
     { id: 'centre', name: 'Centre words', fonts: ['lora', 'playfair', 'fraunces', 'cormorant'], draw(S) {
       const { ctx, W, H, alt } = S;
       S.bg(.5);
-      const tw = W * (alt ? .74 : .78), tx = alt ? W * .1 : (W - tw) / 2, t = S.fit(tw, H * .42, .066, .032, 1.24);
-      const ty = clampN((alt ? H * .42 : H / 2) - t.h / 2, W * .14, H - W * .17 - t.h), box = { x: tx, y: ty, w: tw, h: t.h };
+      const A = S.A, tw = A.w * (S.person ? .9 : alt ? .74 : .78), tx = alt && !S.person ? A.x + A.w * .1 : A.x + (A.w - tw) / 2, t = S.fit(tw, Math.min(H * .42, A.h * .9), .066, .032, 1.24);
+      const ty = S.person ? A.y + (A.h - t.h) / 2 : clampN((alt ? H * .42 : H / 2) - t.h / 2, W * .14, H - W * .17 - t.h), box = S.tb = { x: tx, y: ty, w: tw, h: t.h };
       if (!S.im.gen && regionLum(S.c, box) > 105 && regionLum(S.c, box) < 180) { S.ctx.fillStyle = 'rgba(12,16,26,.3)'; S.ctx.fillRect(0, 0, W, H); }
       const k = inkOn(S, box);
       ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
@@ -5192,19 +5226,19 @@
     { id: 'quote', name: 'Quote', fonts: ['poppins', 'jost', 'fraunces', 'lora'], draw(S) {
       const { ctx, W, H, alt } = S;
       S.bg(.5);
-      const tw = W * .78, tx = alt ? (W - tw) / 2 : W * .11, qs = W * .13;
-      const t = S.fit(tw, H * .38, .05, .028, 1.4);
-      const ty = clampN(H * .5 - t.h / 2 + qs * .3, W * .12 + qs * .7, H - W * .16 - t.h), box = { x: tx, y: ty - qs * .8, w: tw, h: t.h + qs * .8 };
+      const A = S.A, tw = A.w * (S.person ? .86 : .78), tx = alt ? A.x + (A.w - tw) / 2 : A.x + A.w * (S.person ? .08 : .11), qs = W * (S.person ? .1 : .13);
+      const t = S.fit(tw, Math.min(H * .38, A.h * .8 - qs * .8), .05, .028, 1.4);
+      const ty = S.person ? A.y + qs * .8 + (A.h - qs * .8 - t.h) / 2 : clampN(H * .5 - t.h / 2 + qs * .3, W * .12 + qs * .7, H - W * .16 - t.h), box = S.tb = { x: tx, y: ty - qs * .8, w: tw, h: t.h + qs * .8 };
       if (!S.im.gen && regionLum(S.c, box) > 105 && regionLum(S.c, box) < 180) { ctx.fillStyle = 'rgba(12,16,26,.32)'; ctx.fillRect(0, 0, W, H); }
       const k = inkOn(S, box);
       ctx.fillStyle = rgba(k.ink, .6); ctx.font = `500 ${qs}px "Playfair Display"`; ctx.textBaseline = 'top'; ctx.textAlign = alt ? 'center' : 'left';
-      ctx.fillText('“', alt ? W / 2 : tx - W * .01, ty - qs * .78); ctx.textAlign = 'left';
+      ctx.fillText('“', alt ? tx + tw / 2 : tx - W * .01, ty - qs * .78); ctx.textAlign = 'left';
       ctx.fillStyle = k.ink; textGlow(ctx, W, k.light && !S.im.gen);
       drawRich(ctx, t.L, tx, ty, tw, alt ? 'center' : 'left', S.pf, t.lh, { emColor: k.em });
       textGlow(ctx, W, false);
       return { pos: 'split' };
     } },
-    { id: 'petal', name: 'Soft wash', fonts: ['fraunces', 'playfair', 'lora'], skip: (im) => im.dark || im.paintId === 'swirl', draw(S) {
+    { id: 'petal', name: 'Soft wash', fonts: ['fraunces', 'playfair', 'lora'], skip: (im, W, H) => im.dark || im.paintId === 'swirl' || !!seriesArea(im, W, H), draw(S) { // a white wash never goes over him
       const { ctx, W, H, alt } = S;
       S.bg(.5, alt ? .7 : .5);
       const g = ctx.createLinearGradient(0, 0, W, 0);
@@ -5218,12 +5252,13 @@
       drawRich(ctx, t.L, tx, ty, tw, 'left', S.pf, t.lh);
       return { pos: 'split', ink };
     } },
-    { id: 'note', name: 'Torn note', fonts: ['poppinsB', 'fraunces', 'lora'], draw(S) {
+    { id: 'note', name: 'Torn note', fonts: ['poppinsB', 'fraunces', 'lora'], skip: (im, W, H) => { const a = seriesArea(im, W, H); return !!a && (!a.box || a.box.w < W * .42); }, draw(S) {
       const { ctx, W, H, im, rnd, alt } = S;
       S.bg(.5);
-      const nw = W * .76, nx = (W - nw) / 2, pad = W * .07, bh = W * .095;
-      const t = S.fit(nw - 2 * pad, H * .4, .048, .027, 1.45);
-      const nh = pad * .8 + bh + W * .035 + t.h + pad, ny = clampN((H - nh) / 2, W * .06, H - nh - W * .06);
+      const A = S.A, nw = S.person ? A.w * .94 : W * .76, nx = A.x + (A.w - nw) / 2, pad = Math.min(W * .07, nw * .09), bh = S.person ? 0 : W * .095; // beside him: logo and header outside the note
+      const t = S.fit(nw - 2 * pad, Math.min(H * .4, A.h * .7), .048, .027, 1.45);
+      const nh = pad * .8 + bh + W * .035 + t.h + pad, ny = S.person ? A.y + Math.max(0, (A.h - nh) / 2) : clampN((H - nh) / 2, W * .06, H - nh - W * .06);
+      S.tb = { x: nx, y: ny - W * .03, w: nw, h: nh + W * .03 };
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .03; ctx.shadowOffsetY = W * .01;
       tornPath(ctx, nx, ny, nw, nh, srnd(`${im.id}|${alt}`), W);
@@ -5242,14 +5277,15 @@
       const ink = rnd() < .5 ? '#6b1e2b' : S.pal.ink2, ty = ny + pad * .8 + bh + W * .035;
       ctx.fillStyle = ink;
       drawRich(ctx, t.L, nx + pad, ty, nw - 2 * pad, 'center', S.pf, t.lh);
-      return { pos: 'note', box: { x: nx, y: ny + pad * .8, w: nw }, ink, logoInk: ink };
+      return S.person ? { pos: 'split' } : { pos: 'note', box: { x: nx, y: ny + pad * .8, w: nw }, ink, logoInk: ink };
     } },
-    { id: 'phone', name: 'Phone note', fonts: ['lora', 'fraunces', 'poppinsB'], draw(S) {
+    { id: 'phone', name: 'Phone note', fonts: ['lora', 'fraunces', 'poppinsB'], skip: (im, W, H) => { const a = seriesArea(im, W, H); return !!a && (!a.box || a.box.w < W * .6); }, draw(S) {
       const { ctx, W, H, alt } = S;
       S.bg(.5);
-      const cw = W * .84, cx = (W - cw) / 2, pad = W * .065, tb = W * .11;
-      const t = S.fit(cw - 2 * pad, H * .46, .054, .03, 1.5);
-      const ch = tb + pad * .5 + t.h + pad * 1.1, cy = clampN((H - ch) / 2, W * .13, H - ch - W * .14);
+      const A = S.A, cw = S.person ? A.w * .96 : W * .84, cx = A.x + (A.w - cw) / 2, pad = W * .065, tb = W * .11;
+      const t = S.fit(cw - 2 * pad, Math.min(H * .46, A.h - tb - pad * 1.6), .054, .03, 1.5);
+      const ch = tb + pad * .5 + t.h + pad * 1.1, cy = S.person ? A.y + Math.max(0, (A.h - ch) / 2) : clampN((H - ch) / 2, W * .13, H - ch - W * .14);
+      S.tb = { x: cx, y: cy, w: cw, h: ch };
       ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.2)'; ctx.shadowBlur = W * .045; ctx.shadowOffsetY = W * .014;
       roundRect(ctx, cx, cy, cw, ch, W * .045); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.restore();
       const yel = '#e2a400', my = cy + tb * .55;
@@ -5270,13 +5306,14 @@
       drawRich(ctx, t.L, tx, ty, tw, 'center', S.pf, t.lh);
       return { pos: 'split' };
     } },
-    { id: 'glass', name: 'Glass card', fonts: ['jostB', 'poppinsB', 'playfair'], draw(S) {
+    { id: 'glass', name: 'Glass card', fonts: ['jostB', 'poppinsB', 'playfair'], skip: (im, W, H) => { const a = seriesArea(im, W, H); return !!a && (!a.box || a.box.w < W * .5); }, draw(S) {
       const { ctx, W, H, alt } = S;
       S.bg(alt ? .65 : .5);
       if (!S.im.gen) { ctx.fillStyle = 'rgba(8,12,24,.26)'; ctx.fillRect(0, 0, W, H); }
-      const cw = W * .8, cx = W * .1, pad = W * .07, qh = W * .085;
-      const t = S.fit(cw - 2 * pad, H * .42, .054, .03, 1.36);
-      const ch = pad + qh + t.h + pad, cy = clampN((H - ch) / 2 + H * .04, headerBottom(W) + W * .05, H - ch - W * .06);
+      const A = S.A, cw = S.person ? A.w * .96 : W * .8, cx = A.x + (A.w - cw) / 2, pad = Math.min(W * .07, cw * .09), qh = W * .085;
+      const t = S.fit(cw - 2 * pad, Math.min(H * .42, A.h - qh - pad * 2), .054, .03, 1.36);
+      const ch = pad + qh + t.h + pad, cy = S.person ? A.y + Math.max(0, (A.h - ch) / 2) : clampN((H - ch) / 2 + H * .04, headerBottom(W) + W * .05, H - ch - W * .06);
+      S.tb = { x: cx, y: cy, w: cw, h: ch };
       const snap = document.createElement('canvas'); snap.width = W; snap.height = H; snap.getContext('2d').drawImage(S.c, 0, 0);
       const bright = regionLum(S.c, { x: cx, y: cy, w: cw, h: ch }) > 140;
       ctx.save(); roundRect(ctx, cx, cy, cw, ch, W * .05); ctx.clip();
@@ -5285,13 +5322,35 @@
       ctx.restore();
       roundRect(ctx, cx, cy, cw, ch, W * .05); ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = Math.max(1.5, W * .0022); ctx.stroke();
       ctx.fillStyle = '#ffffff'; ctx.font = `500 ${Math.round(W * .14)}px "Playfair Display"`; ctx.textBaseline = 'top'; ctx.textAlign = 'center';
-      ctx.fillText('“', W / 2, cy + pad * .45); ctx.textAlign = 'left';
+      ctx.fillText('“', cx + cw / 2, cy + pad * .45); ctx.textAlign = 'left';
       textGlow(ctx, W, true);
       drawRich(ctx, t.L, cx + pad, cy + pad + qh, cw - 2 * pad, 'center', S.pf, t.lh, { emColor: alt ? S.pal.glow : '#ffd45c' });
       textGlow(ctx, W, false);
       return { pos: 'top' };
     } },
-    { id: 'orb', name: 'Colour orb', fonts: ['playfair', 'fraunces', 'cormorant'], draw(S) {
+    { id: 'band', name: 'Photo with colour band', fonts: ['playfair', 'lora', 'fraunces', 'poppins'], skip: (im) => !!im.gen, draw(S) {
+      // the photo on one part, the words with the logo and header on a colour band beside it — never on him
+      const { ctx, W, H, im, alt, pal } = S, side = alt && W >= H * .9;
+      const ph = side ? H : Math.round(H * .62), pw = side ? Math.round(W * .54) : W;
+      const sb = subjectBoxes(im), ay = sb && sb.face ? clampN(sb.face.y - .12, 0, 1) : .4, ax = sb && sb.body ? clampN(sb.body.x + sb.body.w / 2, 0, 1) : .5;
+      const deep = S.rnd() < .45, bg = deep ? pal.deep : pal.light;
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawCover(ctx, im.img, side ? W - pw : 0, 0, pw, ph, side ? ax : .5, ay);
+      const bx = side ? 0 : 0, by = side ? 0 : ph, bw = side ? W - pw : W, bh = side ? H : H - ph;
+      const g = ctx.createLinearGradient(side ? W - pw : 0, side ? 0 : ph, side ? W - pw + W * .04 : 0, side ? 0 : ph - H * .04); // soft edge into the band
+      g.addColorStop(0, rgba(bg, .9)); g.addColorStop(1, rgba(bg, 0));
+      ctx.fillStyle = g; side ? ctx.fillRect(W - pw, 0, W * .04, H) : ctx.fillRect(0, ph - H * .04, W, H * .04);
+      ctx.fillStyle = bg; ctx.fillRect(bx, by, bw, bh);
+      fineGrain(ctx, W, H, .03);
+      const pad = W * .06, brandH = W * .1, tx = bx + pad, tw = bw - 2 * pad, top = by + pad * .7 + brandH;
+      const t = S.fit(tw, by + bh - pad * .8 - top, side ? .05 : .056, .024, 1.3);
+      const ty = top + Math.max(0, (by + bh - pad * .8 - top - t.h) / 2);
+      const ink = deep ? '#f4ead4' : pal.ink;
+      ctx.fillStyle = ink;
+      drawRich(ctx, t.L, tx, ty, tw, 'center', S.pf, t.lh, { emColor: deep ? '#f5d797' : pal.ink2 });
+      return { pos: 'note', box: { x: bx, y: by + pad * .6, w: bw }, ink, logoInk: ink };
+    } },
+    { id: 'orb', name: 'Colour orb', fonts: ['playfair', 'fraunces', 'cormorant'], skip: (im, W, H) => !!seriesArea(im, W, H), draw(S) {
       const { ctx, W, H, alt } = S, seed = S.rnd(), p2 = S.pal;
       S.bg(.5);
       const r = W * .26, ox = alt ? W * .4 : W * .6, oy = headerBottom(W) + W * .06 + r;
@@ -5333,8 +5392,20 @@
     }
     return out;
   }
-  function seriesImages(T, images) {
-    return [...images, ...state.nature.stock, ...seriesPainted()].filter((im) => !(T.skip && T.skip(im)));
+  // The part of a photo of Pujya Gurudevshri that is free of his face and body (null when he is
+  // not in it): the series layouts put their words, notes and cards only there.
+  function seriesArea(im, W, H) {
+    if (!im || im.gen) return null;
+    const key = `${W}x${H}|${im.peopleText || ''}|${im.body ? 1 : 0}`;
+    im._area = im._area || {};
+    if (key in im._area) return im._area[key];
+    const avoid = avoidRects(im, 0, 0, W, H, .5, .5, W);
+    let a = null;
+    if (avoid.length) { const m = W * .04, fb = freeTextBox(avoid, { x: m, y: m, w: W - 2 * m, h: H - 2 * m }, W, H, .3, .14); a = { avoid, box: fb && { x: fb.x + W * .02, y: fb.y + W * .02, w: fb.w - W * .04, h: fb.h - W * .04 } }; }
+    return (im._area[key] = a);
+  }
+  function seriesImages(T, images, W, H) {
+    return [...images, ...state.nature.stock, ...seriesPainted()].filter((im) => !(T.skip && T.skip(im, W, H)) && (T.id === 'band' || !(seriesArea(im, W, H) && !seriesArea(im, W, H).box))); // no free space beside him: the colour band only
   }
   async function renderSeries({ T, im, v, text, W, H }) {
     const pf = seriesFont(T.fonts[v.f % T.fonts.length]);
@@ -5349,8 +5420,13 @@
     };
     const S = { W, H, ctx, c, im, pf, alt: v.c % 2, rnd: srnd(`${T.id}|${im.id}|${v.c}|${v.f}`), fit };
     S.pal = im.pal || palFromImage(im);
-    S.bg = (ay = .5, ax = .5) => { if (im.paint) im.paint(S); else drawCover(ctx, im.img, 0, 0, W, H, ax, ay); };
+    const area = T.id === 'band' ? null : seriesArea(im, W, H); // Pujya Gurudevshri in the photo: keep to the free part, same crop as measured
+    S.person = !!(area && area.box);
+    S.A = S.person ? area.box : { x: 0, y: 0, w: W, h: H };
+    S.bg = (ay = .5, ax = .5) => { if (im.paint) im.paint(S); else drawCover(ctx, im.img, 0, 0, W, H, area ? .5 : ax, area ? .5 : ay); };
     const brandOpt = T.draw(S) || { pos: 'top' };
+    brandOpt.avoid = area ? area.avoid : [];
+    if (S.tb) brandOpt.text = S.tb;
     const blob = await toJpeg(c);
     blob.brandOpt = brandOpt;
     return blob;
@@ -5366,7 +5442,15 @@
   }
 
   // Every idea follows the pattern (a reference's, or the built-in one) — no layouts.
+  // Google Drive photos given (e.g. of Pujya Gurudevshri): every idea uses only those photos —
+  // in all the designs and their photo looks — never stock, nature or painted backgrounds.
+  const isDrive = (im) => !!im && (im.drive || (im.photoLook && im.src && im.src.drive));
+  const driveOnly = (images) => images.some((im) => im.drive);
   function currentSources(images) {
+    if (!driveOnly(images)) return currentSourcesAll(images);
+    return currentSourcesAll(images.filter((im) => im.drive)).filter((s) => isDrive(s.im));
+  }
+  function currentSourcesAll(images) {
     const sources = [];
     for (const tpl of state.templates.filter((t) => t.on && !isPatternRef(t))) for (const im of images.length ? images : [null]) sources.push({ kind: 'tpl', tpl, im });
     const patRefs = state.templates.filter((t) => t.on && isPatternRef(t));
@@ -5381,8 +5465,9 @@
         for (const mood of BG_MOODS) ims.push(genBackground(pat, kind, mood, W, H));
       }
       const PLACES = ['bottom', 'top', 'side'], hash = (t) => [...t].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
-      for (const T of SERIES) for (const im of seriesImages(T, images)) sources.push({ kind: 'pattern', style: T, pat, im }); // the sample designs, month by month
-      for (const style of DESIGN_STYLES) for (const im of ims) sources.push({ kind: 'pattern', style, pat, im, place: PLACES[hash(`${style.id}|${im.id}`) % 3], extra: (images.length > 0 || state.nature.stock.length > 0) && im.gen && !im.photoLook });
+      for (const T of SERIES) for (const im of seriesImages(T, images, W, H)) sources.push({ kind: 'pattern', style: T, pat, im }); // the sample designs, month by month
+      const roomy = (im) => { const a = seriesArea(im.photoLook ? im.src : im, W, H); return !a || !!a.box; }; // no free space beside him → only the colour band layout
+      for (const style of DESIGN_STYLES) for (const im of ims.filter(roomy)) sources.push({ kind: 'pattern', style, pat, im, place: PLACES[hash(`${style.id}|${im.id}`) % 3], extra: (images.length > 0 || state.nature.stock.length > 0) && im.gen && !im.photoLook });
       return sources;
     }
     for (const pat of pats) {
@@ -5505,7 +5590,8 @@
     }
     if (src.kind === 'pattern' && src.style && src.style.series) { // the sample designs lead, each one in turn
       const im = src.im, key = im.gen ? im.kind : im.id;
-      const score = 13 + (im.nature ? ((im.aiScore ?? 6) - 7) * .6 : im.gen ? -.5 : 1.5); // your photos, then nature photos, then painted
+      let score = 13 + (im.nature ? ((im.aiScore ?? 6) - 7) * .6 : im.gen ? -.5 : 1.5); // your photos, then nature photos, then painted
+      if (src.style.id === 'band') { const a = seriesArea(im, ...$('#sizeSelect').value.split('x').map(Number)); score += a ? (a.box ? 1 : 3) : -1.5; } // with him in the photo, the band keeps every word off him
       return { score, cat: im.paintId || 'photo', lid: src.style.id, theme: key, pair: `${src.style.id}|${key}`, place: im.pal ? im.pal.name : 'photo' };
     }
     if (src.kind === 'pattern' && src.style) { // vary style, image and colour mood
@@ -5752,19 +5838,20 @@
     // Reference-mode uses only the uploaded photos (or the cleaned reference photo).
     if (!state.usedBg.has(text)) state.usedBg.set(text, new Set());
     const usedBg = state.usedBg.get(text);
-    const onePhoto = (s) => s.kind === 'pattern' && ((s.spec && !s.im.gen) || (s.style && s.im.nature));
+    const onlyDrive = driveOnly(images);
+    const onePhoto = (s) => !onlyDrive && s.kind === 'pattern' && ((s.spec && !s.im.gen) || (s.style && s.im.nature));
     const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
     // Each realistic photo is used once per whisper: when they run out, find new ones.
     for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
       const unused = [...images, ...(t.stock || [])].filter((im) => !usedBg.has(im.id)).length;
-      if (unused >= BATCH || (t.photoPage || 1) >= 8) continue;
+      if (onlyDrive || unused >= BATCH || (t.photoPage || 1) >= 8) continue;
       busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
       setStatus('Finding new realistic backgrounds you have not used yet…');
       for (let tries = 0; tries < 2 && (t.photoPage || 1) < 8; tries++) if (await findScenePhotos(t, true).catch(() => 0)) break;
       busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
     }
 
-    if (!state.templates.some((t) => t.on)) { // no reference: realistic nature photos that suit this whisper, not used for it yet
+    if (!onlyDrive && !state.templates.some((t) => t.on)) { // no reference: realistic nature photos that suit this whisper, not used for it yet
       if (state.nature.text !== text) state.nature = { text, stock: [], round: 0, seen: state.nature.seen, scenes: scenesFor(text) }; // a new whisper gets its own backgrounds
       for (let tries = 0; tries < 3 && state.nature.stock.filter((im) => !usedBg.has(im.id)).length < BATCH; tries++) {
         busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
@@ -5782,7 +5869,7 @@
     // colour mood, or another look of the same photo) is never shown twice in one generation.
     const bgKey = (s) => { const im = s.im; if (!im) return null; return im.photoLook ? `photo:${im.src && im.src.id}` : im.gen ? `scene:${im.kind}` : `img:${im.id}`; };
     const batchBg = new Set();
-    const bgFree = (s) => { const k = bgKey(s); return !k || !batchBg.has(k); };
+    const bgFree = (s) => { const k = bgKey(s); return onlyDrive || !k || !batchBg.has(k); }; // only your Drive photos: each may carry several designs
     const takeBg = (s) => { const k = bgKey(s); if (k) batchBg.add(k); };
     // Several references: every design gets its share of each batch (≈10 ideas in all).
     const isPat = (g) => g.key.startsWith('pattern');
