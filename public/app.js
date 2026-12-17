@@ -4,7 +4,6 @@
 (() => {
   'use strict';
 
-  // ---------------------------------------------------------------------------
   // Text styles (font + colours)
   // ---------------------------------------------------------------------------
   const STYLES = [
@@ -541,11 +540,42 @@
   // ---------------------------------------------------------------------------
   // Drawing helpers
   // ---------------------------------------------------------------------------
+  // Plain bands some stock photos carry (a white or grey frame, letterbox bars): found once per photo and
+  // cropped away, so a background never shows a strip along an edge.
+  const trims = new WeakMap();
+  function photoTrim(img) {
+    if (trims.has(img)) return trims.get(img);
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    let t = { x: 0, y: 0, w: iw, h: ih };
+    try {
+      const n = 96, c = document.createElement('canvas'); c.width = c.height = n;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, n, n);
+      const d = x.getImageData(0, 0, n, n).data, px = (i, j) => { const k = (j * n + i) * 4; return [d[k], d[k + 1], d[k + 2]]; };
+      const line = (get) => { // mean, spread and greyness of one row/column
+        const v = Array.from({ length: n }, (_, k) => get(k)), L = v.map((p) => .299 * p[0] + .587 * p[1] + .114 * p[2]);
+        const m = L.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(L.reduce((a, b) => a + (b - m) ** 2, 0) / n);
+        const sat = v.reduce((a, p) => a + (Math.max(...p) - Math.min(...p)), 0) / n;
+        return { m, sd, sat };
+      };
+      const band = (get) => { // how many lines from this edge are one flat, grey/white/black band
+        let k = 0;
+        while (k < n * .25) { const l = line((i) => get(i, k)); if (l.sd > 4 || l.sat > 14) break; k++; }
+        if (!k || k >= n * .25) return 0;
+        const edge = line((i) => get(i, k - 1)), next = line((i) => get(i, k)), jump = Math.abs(edge.m - next.m);
+        return jump > 8 || next.sd > 10 ? k + 1 : 0; // a real frame ends in a step into the picture
+      };
+      const top = band((i, k) => px(i, k)), bottom = band((i, k) => px(i, n - 1 - k)), left = band((i, k) => px(k, i)), right = band((i, k) => px(n - 1 - k, i));
+      if (top || bottom || left || right) t = { x: left / n * iw, y: top / n * ih, w: iw * (1 - (left + right) / n), h: ih * (1 - (top + bottom) / n) };
+    } catch {}
+    trims.set(img, t);
+    return t;
+  }
   function drawCover(ctx, img, x, y, w, h, ax = 0.5, ay = 0.5) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const scale = Math.max(w / iw, h / ih);
+    const t = (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) || (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) ? photoTrim(img) : { x: 0, y: 0, w: iw, h: ih };
+    const scale = Math.max(w / t.w, h / t.h);
     const sw = w / scale, sh = h / scale;
-    const sx = (iw - sw) * ax, sy = (ih - sh) * ay;
+    const sx = t.x + (t.w - sw) * ax, sy = t.y + (t.h - sh) * ay;
     ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
   }
 
@@ -636,6 +666,7 @@
     if (pos.includes('right')) x = W - m - width;
     if (pos.includes('center')) x = (W - width) / 2;
     const y = pos.startsWith('bottom') ? H - m - size : m;
+    color = readableInk(color, regionLum(ctx.canvas, { x, y, w: width, h: size * 1.4 }));
     ctx.fillStyle = color;
     for (const c of chars) { ctx.fillText(c, x, y); x += ctx.measureText(c).width + spacing; }
   }
@@ -889,6 +920,41 @@
   }
   // The colour the marks keep, unless it would get lost on this photo: then a readable shade
   // of the photo's own hue (deep on light areas, pale on dark ones).
+  // Busy photos (a white rose on dark leaves, a waterfall over rocks) can read fine "on average" while half
+  // the letters sit on light parts and half on dark. Judge text against the light AND dark parts (10th/90th
+  // percentile) behind it; when the preferred colour fails, use white with a soft dark shade and shadow
+  // (never a white haze), or dark ink when everything behind it is bright.
+  function regionColour(src, box) {
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(src, Math.max(0, box.x), Math.max(0, box.y), Math.max(1, box.w), Math.max(1, box.h), 0, 0, 1, 1);
+    const d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2]];
+  }
+  function lumStats(src, box) {
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(src, Math.max(0, box.x), Math.max(0, box.y), Math.max(1, box.w), Math.max(1, box.h), 0, 0, 32, 32);
+    const d = x.getImageData(0, 0, 32, 32).data, L = [];
+    for (let i = 0; i < d.length; i += 4) L.push(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]);
+    L.sort((a, b) => a - b);
+    return { lo: L[Math.floor(L.length * .1)], hi: L[Math.floor(L.length * .9)], mean: L.reduce((a, b) => a + b, 0) / L.length };
+  }
+  function busyInk(src, box, preferred, min = 3) {
+    const s = lumStats(src, box), p = /^#[0-9a-f]{6}$/i.test(preferred || '') ? hexRgb(preferred) : null;
+    const worst = p ? Math.min(contrast(p, [s.lo, s.lo, s.lo]), contrast(p, [s.hi, s.hi, s.hi])) : 0;
+    if (p && worst >= min) return { ink: preferred, shade: 0, glow: false, changed: false };
+    if (s.lo >= 150) return { ink: '#1c1816', shade: 0, glow: false, changed: true }; // everything behind is bright
+    if (s.hi <= 110) return { ink: '#ffffff', shade: 0, glow: true, changed: true }; // everything behind is dark
+    return { ink: '#ffffff', shade: s.hi > 190 ? .42 : .3, glow: true, changed: true };
+  }
+  function softShade(ctx, r, a) { // a soft, feathered dark shade behind text on a busy photo
+    const W = ctx.canvas.width, pad = W * .04, cx = r.x + r.w / 2, cy = r.y + r.h / 2, rx = r.w / 2 + pad * 1.6, ry = r.h / 2 + pad;
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(.6, `rgba(0,0,0,${a * .75})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(-rx, -rx, rx * 2, rx * 2); ctx.restore();
+  }
+  const glowFor = (ctx, on) => { if (on) { ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = ctx.canvas.width * .008; ctx.shadowOffsetY = ctx.canvas.width * .001; } };
   function markColor(ctx, r, rgb) {
     const c = document.createElement('canvas'); c.width = c.height = 16;
     const x = c.getContext('2d', { willReadFrequently: true });
@@ -896,11 +962,11 @@
     const d = x.getImageData(0, 0, 16, 16).data, bg = [0, 0, 0];
     for (let i = 0; i < d.length; i += 4) { bg[0] += d[i]; bg[1] += d[i + 1]; bg[2] += d[i + 2]; }
     bg.forEach((v, k) => { bg[k] = v / 256; });
-    if (contrast(rgb, bg) >= 2.4) return toHex(rgb);
+    if (contrast(rgb, bg) >= 4.5) return toHex(rgb);
     const wantLight = relLum(bg) < .35, [h, sat] = toHsl(bg.map(Math.round)), sx = Math.max(.16, Math.min(.4, sat * .6 + .12));
     let l = wantLight ? .93 : .24, out = hslToRgb([h, sx, l]);
     while (contrast(out, bg) < 4.5 && l > .06 && l < .99) { l += wantLight ? .015 : -.02; out = hslToRgb([h, sx, l]); }
-    return toHex(contrast(out, bg) < 3.6 ? (wantLight ? [255, 255, 255] : [28, 24, 22]) : out);
+    return readableInk(toHex(out), bg[0]);
   }
   const logoLetters = (logo) => logo._letters ||= cutInfo({ canvas: (() => { const c = document.createElement('canvas'); c.width = logo.naturalWidth || logo.width; c.height = logo.naturalHeight || logo.height; c.getContext('2d').drawImage(logo, 0, 0); return c; })() }).letters;
   // The reference's logo, drawn sharp from the full-resolution logo file at the exact place,
@@ -913,9 +979,10 @@
     let w = r.w, h = w / la;
     if (h > r.h * 1.15) { h = r.h; w = h * la; } // keep the logo's own shape
     const x = r.x + (r.w - w) / 2, y = r.y + (r.h - h) / 2;
-    const col = markColor(ctx, r, t.letters), own = logoLetters(logo);
+    const k = busyInk(ctx.canvas, r, markColor(ctx, r, t.letters), 3), col = k.ink, own = logoLetters(logo);
     const img = own && contrast(hexRgb(col), own) < 1.4 ? logo : recolourLogo(logo, col);
-    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, x, y, w, h); ctx.restore();
+    ctx.save(); if (k.shade) softShade(ctx, r, k.shade); glowFor(ctx, k.glow);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, x, y, w, h); ctx.restore();
   }
   // The reference's header line, typeset sharp: same width, height, letter spacing and colour.
   function drawCrispTitle(ctx, cut, b, text) {
@@ -932,12 +999,15 @@
       size *= r.w / base;
     }
     ctx.save();
-    ctx.fillStyle = markColor(ctx, r, t.color); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    const k = busyInk(ctx.canvas, r, markColor(ctx, r, t.color), 3);
+    if (k.shade) softShade(ctx, r, k.shade);
+    glowFor(ctx, k.glow);
+    ctx.fillStyle = k.ink; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     let x = r.x;
     for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, r.y + r.h); x += (ch === ' ' ? size * .9 : ctx.measureText(ch).width) + sp; }
     ctx.restore();
   }
-  const refBrand = (ref) => { try { return ref && ref.img ? brandLayout(ref, state.defaultLogo || state.logo || null) : null; } catch { return null; } };
+  const refBrand = (ref) => { try { return ref && ref.img ? brandLayout(ref, state.logo || state.defaultLogo || null) : null; } catch { return null; } };
   const headerBottom = (W, ref) => {
     const br = refBrand(ref);
     if (br && (br.logo || br.title)) {
@@ -949,6 +1019,10 @@
   };
   function stampHeader(ctx, W, H, logo, brand, ref, opt) {
     const o = opt || {};
+    const shiftBox = (box, key) => {
+      const move = o.resultEdits && o.resultEdits[key] || {};
+      return { ...box, x: box.x + clampN(move.dx || 0, -.35, .35) * W, y: box.y + clampN(move.dy || 0, -.35, .35) * H };
+    };
     // Never on Pujya Gurudevshri: a logo or header that would touch his face or body moves to the
     // nearest free spot (clear of the whisper and of each other too).
     const avoid = o.avoid || [], placed = [];
@@ -966,9 +1040,36 @@
       return nb;
     };
     const br = refBrand(ref);
-    if (br && (br.logo || br.title)) { // the reference's own logo and header text, in their own places
-      if (br.title) { const b = clear(placeMark(br.title.box, ref, W, H)); try { drawCrispTitle(ctx, br.title, b, brand || 'Sadguru Whispers'); } catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); } }
-      if (br.logo) { const b = clear(placeMark(br.logo.box, ref, W, H)); try { drawCrispLogo(ctx, br.logo, b, state.defaultLogo || logo); } catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); } }
+    const aiHeader = ref?.family?.variations?.[0]?.header;
+    if (ref?.img) { // branding must remain legible even when the template's marks are tiny or hard to detect
+      const titleUsable = br?.title && br.title.box.w > .12 && br.title.box.h > .008;
+      if (titleUsable) {
+        const b = clear(shiftBox(placeMark(br.title.box, ref, W, H), 'header'));
+        try { drawCrispTitle(ctx, br.title, b, brand || 'SADGURU WHISPERS'); }
+        catch (e) { console.error('header text:', e); drawCut(ctx, br.title, b); }
+      } else {
+        const specBoxValid = aiHeader?.show && aiHeader.box && aiHeader.box.w > .2 && aiHeader.box.h > .008;
+        const b = clear(shiftBox(specBoxValid ? specBox(aiHeader.box, W, H) : { x: W * .12, y: W * .035, w: W * .76, h: W * .04 }, 'header'));
+        if (specBoxValid && aiHeader.style) specLine(ctx, brand || 'SADGURU WHISPERS', b, aiHeader.align || 'center', aiHeader.style, W);
+        else drawBrand(ctx, W, H, brand || 'SADGURU WHISPERS', 'top-center', regionLum(ctx.canvas, b) < 145 ? '#ffffff' : '#4b3038');
+      }
+
+      const source = logo || state.defaultLogo;
+      const logoUsable = br?.logo && br.logo.box.w > .04 && br.logo.box.h > .008;
+      if (logoUsable && source) {
+        const b = clear(shiftBox(placeMark(br.logo.box, ref, W, H), 'logo'));
+        try { drawCrispLogo(ctx, br.logo, b, source); }
+        catch (e) { console.error('logo:', e); drawCut(ctx, br.logo, b); }
+      } else if (source) {
+        const specLogoBox = aiHeader?.logo && aiHeader.logo !== 'none' && aiHeader.logo_box?.w > .03
+          ? specBox(aiHeader.logo_box, W, H)
+          : { x: W * .045, y: H - W * .085, w: W * .25, h: W * .043 };
+        const b = clear(shiftBox(specLogoBox, 'logo')), sw = source.naturalWidth || source.width, sh = source.naturalHeight || source.height;
+        const scale = Math.min(b.w / sw, b.h / sh), w = sw * scale, h = sh * scale;
+        const k = busyInk(ctx.canvas, b, readableInk('#333333', regionLum(ctx.canvas, b))), ink = k.ink;
+        ctx.save(); if (k.shade) softShade(ctx, b, k.shade); glowFor(ctx, k.glow); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(recolourLogo(source, ink), b.x + (b.w - w) / 2, b.y + (b.h - h) / 2, w, h); ctx.restore();
+      }
       return;
     }
     const logoSize = (h) => {
@@ -981,7 +1082,9 @@
     const drawLogo = (x, y, h, align, color) => {
       if (!logo) return;
       const { w: lw, h: lh } = logoSize(h);
-      ctx.drawImage(color ? recolourLogo(logo, color) : logo, align === 'center' ? x - lw / 2 : x, y + (h - lh) / 2, lw, lh);
+      const dx = align === 'center' ? x - lw / 2 : x, dy = y + (h - lh) / 2;
+      const ink = readableInk(color || '#333333', regionLum(ctx.canvas, { x: dx, y: dy, w: lw, h: lh }));
+      ctx.drawImage(recolourLogo(logo, ink), dx, dy, lw, lh);
     };
     const capsWidth = (size) => {
       if (!brand.trim()) return 0;
@@ -1000,34 +1103,39 @@
       ctx.fillStyle = fill;
       for (const ch of chars) { if (ch !== ' ') ctx.fillText(ch, x, y); x += adv(ch); }
     };
-    const inkFor = (box) => { // the design's own brand colour, or white on dark / dark on light
-      if (o.ink) return { ink: o.ink, logoInk: o.logoInk || o.ink, light: relLum(hexRgb(o.ink)) > .5 };
-      const light = regionLum(ctx.canvas, box) < 150;
-      return { ink: light ? 'rgba(255,255,255,.95)' : 'rgba(38,36,34,.88)', logoInk: light ? '#ffffff' : null, light };
+    const inkFor = (box) => { // preserve a preferred brand color only when it remains readable
+      const lum = regionLum(ctx.canvas, box), preferred = o.ink || '#333333';
+      let ink = readableInk(preferred, lum), logoInk = readableInk(o.logoInk || preferred, lum);
+      const k = busyInk(ctx.canvas, box, ink);
+      if (k.changed) { ink = logoInk = k.ink; if (k.shade) softShade(ctx, box, k.shade); }
+      return { ink, logoInk, light: relLum(hexRgb(ink)) > .5 };
     };
     const glowOn = (on) => { if (on && !o.ink) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .006; ctx.shadowOffsetY = W * .001; } else { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; } };
     ctx.save();
     if (o.pos === 'note' && o.box) { // logo and header inside the design's own note / card
       const b = o.box, k = inkFor(b);
-      drawLogo(b.x + b.w / 2, b.y, W * .05, 'center', k.logoInk);
-      drawCaps(b.x + b.w / 2, b.y + W * .066, Math.round(W * .0165), k.ink);
+      const hm = o.resultEdits && o.resultEdits.header || {}, lm = o.resultEdits && o.resultEdits.logo || {};
+      drawLogo(b.x + b.w / 2 + clampN(lm.dx || 0, -.35, .35) * W, b.y + clampN(lm.dy || 0, -.35, .35) * H, W * .05, 'center', k.logoInk);
+      drawCaps(b.x + b.w / 2 + clampN(hm.dx || 0, -.35, .35) * W, b.y + W * .066 + clampN(hm.dy || 0, -.35, .35) * H, Math.round(W * .0165), k.ink);
     } else if (o.pos === 'split') { // header top-centre, logo bottom-left
+      const hm = o.resultEdits && o.resultEdits.header || {}, lm = o.resultEdits && o.resultEdits.logo || {};
       const size = Math.round(W * HEADER.size), cw = capsWidth(size);
       if (cw) {
         const b = clear({ x: (W - cw) / 2, y: W * .05, w: cw, h: size * 1.3 }), k = inkFor(b);
-        glowOn(k.light); drawCaps(b.x + b.w / 2, b.y, size, k.ink);
+        glowOn(k.light); drawCaps(b.x + b.w / 2 + clampN(hm.dx || 0, -.35, .35) * W, b.y + clampN(hm.dy || 0, -.35, .35) * H, size, k.ink);
       }
       if (logo) {
         const lh = W * .042, ls = logoSize(lh), b = clear({ x: W * .065, y: H - W * .065 - lh, w: ls.w, h: lh }), k = inkFor(b);
-        glowOn(k.light); drawLogo(b.x, b.y, lh, 'left', k.logoInk);
+        glowOn(k.light); drawLogo(b.x + clampN(lm.dx || 0, -.35, .35) * W, b.y + clampN(lm.dy || 0, -.35, .35) * H, lh, 'left', k.logoInk);
       }
     } else { // logo top-centre with the header under it, kept together
       const size = Math.round(W * HEADER.size), lt = W * HEADER.top, ls = logoSize(W * HEADER.logoH);
       const bw = Math.max(ls.w, capsWidth(size)), bh = W * (HEADER.logoH + HEADER.gap) + size * 1.3;
       const b = clear({ x: (W - bw) / 2, y: lt, w: bw, h: bh }), k = inkFor(b);
+      const hm = o.resultEdits && o.resultEdits.header || {}, lm = o.resultEdits && o.resultEdits.logo || {};
       glowOn(k.light);
-      drawLogo(b.x + bw / 2, b.y, W * HEADER.logoH, 'center', k.logoInk);
-      drawCaps(b.x + bw / 2, b.y + W * (HEADER.logoH + HEADER.gap), size, k.ink);
+      drawLogo(b.x + bw / 2 + clampN(lm.dx || 0, -.35, .35) * W, b.y + clampN(lm.dy || 0, -.35, .35) * H, W * HEADER.logoH, 'center', k.logoInk);
+      drawCaps(b.x + bw / 2 + clampN(hm.dx || 0, -.35, .35) * W, b.y + W * (HEADER.logoH + HEADER.gap) + clampN(hm.dy || 0, -.35, .35) * H, size, k.ink);
     }
     ctx.restore();
   }
@@ -1080,12 +1188,9 @@
         return out.sort((p, q) => q.v - p.v).slice(0, 3).map((o) => ({ pos: o.b / n, k: Math.max(.35, Math.min(1.2, o.v / 3)) }));
       };
       const hz = scan(true), vt = scan(false);
-      if (!hz.length && !vt.length) return (ref._folds = null); // no folded page in this reference → no folds
-      // A folded sheet in this series is folded at ~44% down and ~34% across: keep both folds (as
-      // strong as the reference shows them) even when one is too faint to find, plus any other crease.
-      const strength = [...hz, ...vt].reduce((a, f) => Math.max(a, f.k), 0) || .8;
-      if (!hz.some((f) => Math.abs(f.pos - .445) < .03)) hz.push({ pos: .445, k: strength });
-      if (!vt.some((f) => Math.abs(f.pos - .335) < .03)) vt.push({ pos: .335, k: strength * .6 });
+      // Apply page folds only when the uploaded pixels contain a detected crease.
+      // AI descriptions alone must not invent a folded-paper effect.
+      if (!hz.length && !vt.length) return (ref._folds = null);
       const key = [...hz, ...vt].map((f) => `${f.pos.toFixed(3)}:${f.k.toFixed(2)}`).join(',') + `|${hz.length}`;
       return (ref._folds = { h: hz, v: vt, key });
     } catch { return (ref._folds = null); }
@@ -1095,23 +1200,32 @@
   function foldPrint(ctx, W, H, ref) {
     const folds = refFolds(ref);
     if (!folds) return; // the reference has no folded-page look
-    ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .58;
+    ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .82;
     ctx.drawImage(paperTexture(W, H, folds), 0, 0); ctx.restore();
   }
-  async function withHeader(blob, logo, brand, ref, fold) {
+  async function withHeader(blob, logo, brand, ref, fold, resultEdits = null, bare = false) {
+    if (state.defaultLogoPromise) await state.defaultLogoPromise.catch(() => {});
+    logo = logo || state.logo || state.defaultLogo;
+    brand = brand || $('#brandText').value.trim() || 'SADGURU WHISPERS';
     await document.fonts.load('400 40px Poppins').catch(() => {});
     const bmp = await createImageBitmap(blob);
     const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
     const ctx = c.getContext('2d');
     ctx.drawImage(bmp, 0, 0);
     bmp.close && bmp.close();
-    stampHeader(ctx, c.width, c.height, logo, brand, ref, blob.brandOpt); // a series design says where its logo and header go
+    if (!bare) stampHeader(ctx, c.width, c.height, logo, brand, ref, { ...(blob.brandOpt || {}), resultEdits }); // a series design says where its logo and header go (none on a WOT)
     if (fold) foldPrint(ctx, c.width, c.height, ref);
     return toJpeg(c);
   }
 
 
-  const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+  const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/png')); // lossless PNG (the ZIP's format)
+  // Run a built-in renderer with every piece of lettering switched off (its WOT). One at a time.
+  async function withoutText(run) {
+    const P = CanvasRenderingContext2D.prototype, f = P.fillText, st = P.strokeText;
+    P.fillText = P.strokeText = function () {};
+    try { return await run(); } finally { P.fillText = f; P.strokeText = st; }
+  }
   // Tell stampHeader where Pujya Gurudevshri is (and where the whisper is), so the logo and header keep off him.
   const withAvoid = (blob, avoid, text) => { if (blob && avoid && avoid.length) blob.brandOpt = { ...(blob.brandOpt || {}), avoid, text }; return blob; };
 
@@ -1133,6 +1247,26 @@
     return .2126 * f(r) + .7152 * f(g) + .0722 * f(b);
   }
   const contrast = (a, b) => { const [x, y] = [relLum(a), relLum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  // The preferred text colour, made darker / lighter in its own hue until it reads (≥ min contrast).
+  function keepHueInk(preferred, backgroundLuminance, min = 3) {
+    if (!/^#[0-9a-f]{6}$/i.test(preferred || '')) return readableInk(preferred, backgroundLuminance);
+    const bg = [backgroundLuminance, backgroundLuminance, backgroundLuminance];
+    if (contrast(hexRgb(preferred), bg) >= min) return preferred;
+    const [h, s, l0] = toHsl(hexRgb(preferred)), up = backgroundLuminance < 128;
+    for (let l = l0, i = 0; i < 40; i++) {
+      l = up ? Math.min(1, l + .025) : Math.max(0, l - .025);
+      const c = toHex(hslToRgb([h, s, l]));
+      if (contrast(hexRgb(c), bg) >= min) return c;
+    }
+    return readableInk(preferred, backgroundLuminance);
+  }
+  function readableInk(preferred, backgroundLuminance) {
+    const bg = [backgroundLuminance, backgroundLuminance, backgroundLuminance];
+    const base = /^#[0-9a-f]{6}$/i.test(preferred || '') ? hexRgb(preferred) : null;
+    if (base && contrast(base, bg) >= 4.5) return preferred;
+    const light = [255, 255, 255], dark = [18, 18, 18];
+    return contrast(light, bg) >= contrast(dark, bg) ? '#ffffff' : '#121212';
+  }
   function toHsl([r, g, b]) {
     r /= 255; g /= 255; b /= 255;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
@@ -2170,13 +2304,96 @@
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
-  const state = { images: [], folders: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0, usedBg: new Map() };
+  const state = { images: [], folders: [], results: [], templates: [], logo: null, seq: 0, used: new Set(), shown: new Set(), varCursor: new Map(), ideaSeq: 0, usedBg: new Map(), month: [] };
   const $ = (s) => document.querySelector(s);
   const el = (tag, props = {}, children = []) => {
     const n = Object.assign(document.createElement(tag), props);
     children.forEach((c) => n.append(c));
     return n;
   };
+
+  // ---------------------------------------------------------------------------
+  // Whole month from a sheet (Excel / CSV upload or a Google Sheets link):
+  // one whisper per row → one image per day (see generateMonth).
+  // ---------------------------------------------------------------------------
+  const sheetStatus = (msg, err = false) => { const s = $('#swSheetStatus'); s.textContent = msg; s.classList.toggle('err', err); };
+  const cellText = (v) => String(v ?? '').replace(/\r\n?/g, '\n').trim();
+  const WHISPER_HEAD = /^(sw|s\.?\s?w\.?|sadguru\s*whispers?|whispers?|whisper\s*text|quotes?|text|message)$/i;
+  const DATE_HEAD = /^(date|day|dt|day\s*no\.?|sr\.?\s*no\.?|no\.?|#)$/i;
+  // The whispers of one sheet tab (rows as arrays): the SW / "Whisper" column, or else the column
+  // with the longest text. An optional Date / Day column labels each day.
+  function sheetWhispers(rows) {
+    rows = rows.map((r) => (r || []).map(cellText));
+    let head = -1, col = -1, dateCol = -1;
+    for (let i = 0; i < Math.min(rows.length, 6) && col < 0; i++) {
+      const c = rows[i].findIndex((v) => WHISPER_HEAD.test(v));
+      if (c >= 0) { head = i; col = c; dateCol = rows[i].findIndex((v) => DATE_HEAD.test(v)); }
+    }
+    if (col < 0) { // no header: the column with the most long text
+      const width = Math.max(0, ...rows.map((r) => r.length)), score = new Array(width).fill(0);
+      for (const r of rows) r.forEach((v, c) => { if (v.length >= 25) score[c] += v.length; });
+      col = score.indexOf(Math.max(...score));
+      if (!(score[col] > 0)) return [];
+    }
+    const out = [];
+    for (const r of rows.slice(head + 1)) {
+      const text = r[col] || '';
+      if (text.length < 3 || WHISPER_HEAD.test(text)) continue;
+      out.push({ text, date: dateCol >= 0 ? r[dateCol] || '' : '' });
+    }
+    return out;
+  }
+  function useMonth(list, from) {
+    state.month = list;
+    const ol = $('#monthList');
+    ol.hidden = !list.length;
+    ol.replaceChildren(...list.map((d) => el('li', { title: d.text }, [...(d.date ? [el('b', { textContent: `${d.date} · ` })] : []), document.createTextNode(d.text.replace(/\s+/g, ' '))])));
+    $('#generateMonthBtn').disabled = !list.length;
+    const label = $('#generateMonthBtn').lastChild;
+    if (label && label.nodeType === 3) label.textContent = list.length ? `Generate whole month (${list.length})` : 'Generate whole month';
+    if (!list.length) return sheetStatus(`No whispers found in ${from}. Put one whisper per row in a column named "SW" (or "Whisper").`, true);
+    sheetStatus(`${list.length} whisper${list.length > 1 ? 's' : ''} loaded from ${from}. Add a reference template, then press Generate whole month.`);
+    if (!$('#whisper').value.trim()) $('#whisper').value = list[0].text;
+  }
+  $('#swSheetInput').addEventListener('change', async (event) => {
+    const input = event.currentTarget, file = input.files && input.files[0];
+    input.value = ''; // the same (edited) file can be chosen again
+    if (!file) return;
+    if (typeof XLSX === 'undefined') return sheetStatus('Could not load the Excel reader. Check your internet connection and reload.', true);
+    try {
+      sheetStatus('Reading sheet…');
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      let list = [];
+      for (const name of wb.SheetNames) { // the first tab that has whispers
+        list = sheetWhispers(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false, dateNF: 'd mmm yyyy' }));
+        if (list.length) break;
+      }
+      useMonth(list, `"${file.name}"`);
+    } catch (e) {
+      console.error(e);
+      useMonth([], `"${file.name}"`);
+      sheetStatus('Could not read this file. Use .xlsx, .xls or .csv.', true);
+    }
+  });
+  async function loadSheetLink() {
+    const link = $('#sheetLink').value.trim();
+    const m = link.match(/\/spreadsheets\/d\/([\w-]{20,})/);
+    if (!m) return sheetStatus('Paste a Google Sheets link (docs.google.com/spreadsheets/d/…).', true);
+    const gid = (link.match(/[#&?]gid=(\d+)/) || [])[1] || '0'; // the tab that is open in the link
+    if (typeof XLSX === 'undefined') return sheetStatus('Could not load the sheet reader. Check your internet connection and reload.', true);
+    $('#sheetLoad').disabled = true;
+    sheetStatus('Loading the Google Sheet…');
+    try {
+      const res = await fetch(`/api/sheet?id=${m[1]}&gid=${gid}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Server answered ${res.status}`);
+      const wb = XLSX.read(await res.text(), { type: 'string', raw: true });
+      useMonth(sheetWhispers(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false })), 'the Google Sheet');
+    } catch (e) {
+      sheetStatus(e.message || 'Could not load the Google Sheet.', true);
+    } finally { $('#sheetLoad').disabled = false; }
+  }
+  $('#sheetLoad').onclick = loadSheetLink;
+  $('#sheetLink').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadSheetLink(); } });
   // Line icons (24×24, stroke) used across the UI.
   const ICONS = {
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -2287,7 +2504,7 @@
     const res = await fetch(`/api/drive?id=${encodeURIComponent(id)}${size ? `&sz=${size}` : ''}`);
     if (!res.ok) throw new Error(await res.text());
     const src = URL.createObjectURL(await res.blob());
-    return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src), drive: true };
+    return { id: `img${++state.seq}`, name: name || `drive-${id.slice(0, 6)}`, src, img: await loadImage(src), drive: true, driveId: id };
   }
 
   // A whole Drive folder: every photo is checked with a small preview and kept as a
@@ -2324,8 +2541,9 @@
 
   // Use only the folder photos that suit this whisper: ask the AI (once per whisper), load the
   // suitable ones in full quality, and set aside the rest. Without a whisper or AI: the best N.
-  async function syncFolder(folder, text) {
-    const want = $('#pickCount').value, cap = want === 'all' ? Infinity : Number(want);
+  // month: { days } — a whole month: enough photos for one each day, best-suited first (no cut-off).
+  async function syncFolder(folder, text, month = null) {
+    const want = $('#pickCount').value, cap = month ? Math.max(month.days, 8) : want === 'all' ? Infinity : Number(want);
     if (folder.text === text && folder.cap === cap) return folder.result;
     folder.cap = cap;
     let chosen, err = null;
@@ -2333,7 +2551,7 @@
       err = await analyzePeople(folder.cands.map((c) => c.im), text, (n, t) => setStatus(`AI is checking which photos suit this whisper ${n} / ${t}…`));
       for (const c of folder.cands) c.score = photoPickScore(c.im, c.f.name, text);
     }
-    if (text && !err) chosen = folder.cands.filter((c) => c.im.aiFit >= FIT_MIN).sort((p, q) => q.score - p.score).slice(0, cap);
+    if (text && !err) chosen = folder.cands.filter((c) => month || c.im.aiFit >= FIT_MIN).sort((p, q) => q.score - p.score).slice(0, cap);
     if (chosen && !chosen.length) chosen = [...folder.cands].sort((p, q) => q.score - p.score).slice(0, Math.min(cap, 3)); // none fit well: still only your Drive photos — the closest ones
     else chosen = [...folder.cands].sort((p, q) => q.score - p.score).slice(0, cap); // no whisper yet / AI unavailable
     const keep = new Set(chosen);
@@ -2423,7 +2641,7 @@
   $('#driveLinks').addEventListener('paste', () => setTimeout(() => { if ($('#driveLinks').value.includes('drive.google.com')) addDrive(); }, 50));
 
   // Default logo for the fixed header: public/logo.png (an uploaded logo takes its place).
-  loadImage('logo.png').then((img) => { state.defaultLogo = img; }).catch(() => {});
+  state.defaultLogoPromise = loadImage('logo.png').then((img) => { state.defaultLogo = img; return img; }).catch(() => null);
   document.fonts.load('400 20px Poppins').catch(() => {});
 
   $('#logoInput').onchange = async (e) => {
@@ -2539,15 +2757,14 @@
     renderResults(); updateMoreLabel(0);
   }
 
-  $('#addTpl').onclick = () => $('#tplInput').click();
   // Adding templates applies the automatic settings and saves them directly
   // (fine-tune later with the Edit button). Several files can be added at once.
   $('#tplInput').onchange = async (e) => {
     const files = [...e.target.files].filter((f) => f.type.startsWith('image/'));
     e.target.value = '';
     if (!files.length) return;
-    const btn = $('#addTpl');
-    btn.disabled = true;
+    const btn = $('#addTpl'), fileInput = e.currentTarget;
+    btn.classList.add('is-disabled'); fileInput.disabled = true;
     let added = 0, same = 0;
     const seenFiles = new Set();
     for (const [n, f] of files.entries()) {
@@ -2573,7 +2790,7 @@
         setStatus(`Could not read "${f.name}".`, true);
       }
     }
-    btn.disabled = false;
+    btn.classList.remove('is-disabled'); fileInput.disabled = false;
     if (added) { // the new reference(s) are used from now on; older ones are unticked (tick them again to mix)
       const fresh = state.templates.slice(-added);
       let off = 0;
@@ -3618,7 +3835,7 @@
       words.forEach((w, i) => {
         if (w.br) { lines.push({ words: cur, last: true }); cur = []; cw = 0; return; }
         ctx.font = richFont(pf, emph[i], size);
-        const ww = { t: w.t, em: emph[i], w: ctx.measureText(w.t).width };
+        const ww = { t: w.t, em: emph[i], w: ctx.measureText(w.t).width, i };
         if (ww.w > maxW) fits = false;
         const nw = cur.length ? cw + sp + ww.w : ww.w;
         if (nw <= maxW || !cur.length) { cur.push(ww); cw = nw; } else { lines.push({ words: cur, last: false }); cur = [ww]; cw = ww.w; }
@@ -3630,8 +3847,21 @@
     return res;
   }
   function drawRich(ctx, L, x, y, w, align, pf, lh, o = {}) {
+    const resultEdit = ctx.__resultEdit;
+    const originalFill = ctx.fillStyle;
+    if (resultEdit) {
+      x += clampN(resultEdit.dx || 0, -.35, .35) * ctx.canvas.width;
+      y += clampN(resultEdit.dy || 0, -.35, .35) * ctx.canvas.height;
+      align = resultEdit.align || align;
+      const scale = clampN(resultEdit.size || 1, .6, 1.5);
+      if (scale !== 1) L = { ...L, size: L.size * scale, sp: L.sp * scale, lines: L.lines.map((line) => ({ ...line, words: line.words.map((word) => ({ ...word, w: word.w * scale })) })) };
+      if (/^#[0-9a-f]{6}$/i.test(resultEdit.color || '')) ctx.fillStyle = resultEdit.color;
+    }
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
+    // one readable shade for the whole quote (large text: 3:1), keeping each colour's hue — the same on every line
+    const blockLum = o.bgLum ?? sampleLum(ctx, { x, y, w: Math.max(2, w), h: Math.max(2, L.lines.length * L.size * lh) });
+    const blockInk = { text: keepHueInk(ctx.fillStyle, blockLum), em: o.emColor ? keepHueInk(o.emColor, blockLum) : null };
     L.lines.forEach((ln, li) => {
       const tw = ln.words.reduce((s, wd) => s + wd.w, 0), gaps = ln.words.length - 1;
       let sp = L.sp;
@@ -3640,21 +3870,27 @@
       if (align === 'center') cx = x + (w - tw - gaps * sp) / 2;
       else if (align === 'right') cx = x + w - tw - gaps * sp;
       const ink = ctx.fillStyle;
+      // one readable shade per line (large text: 3:1), keeping each colour's hue — no word-by-word patchwork
+      const lineLum = blockLum, lineInk = blockInk;
       ln.words.forEach((wd, wi) => {
         const yy = y + li * L.size * lh, join = wd.em && ln.words[wi + 1] && ln.words[wi + 1].em ? sp : 0;
+        const bgLum = lineLum;
+        const wordInk = wd.em && lineInk.em ? lineInk.em : lineInk.text;
         if (wd.em && o.mark) { // highlighter block or underline behind the key phrase
           const sc = ctx.shadowColor; ctx.shadowColor = 'transparent';
-          ctx.fillStyle = o.markColor;
+          ctx.fillStyle = o.mark === 'highlight' ? readableInk(o.markColor, relLum(hexRgb(wordInk)) * 255) : readableInk(o.markColor || wordInk, bgLum);
           if (o.mark === 'highlight') { const p = L.size * .14; ctx.fillRect(cx - p, yy + L.size * .02, wd.w + join + (join ? 0 : p * 2), L.size * 1.02); } else ctx.fillRect(cx, yy + L.size * 1.04, wd.w + join, Math.max(2, L.size * .07));
           ctx.shadowColor = sc;
         }
         ctx.font = richFont(pf, wd.em, L.size);
-        ctx.fillStyle = wd.em && o.emColor ? o.emColor : ink;
+        ctx.fillStyle = wordInk;
         if (wd.em && o.mark === 'highlight') { const sc = ctx.shadowColor; ctx.shadowColor = 'transparent'; ctx.fillText(wd.t, cx, yy); ctx.shadowColor = sc; } else ctx.fillText(wd.t, cx, yy);
+        if (o.boxes) o.boxes.push({ t: wd.t, em: wd.em, x: cx, y: yy, w: wd.w, line: li, ink: wordInk });
         cx += wd.w + sp;
       });
       ctx.fillStyle = ink;
     });
+    if (resultEdit) ctx.fillStyle = originalFill;
   }
 
   function regionLum(src, box) {
@@ -3665,6 +3901,17 @@
     let s = 0;
     for (let i = 0; i < d.length; i += 4) s += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
     return s / (d.length / 4);
+  }
+  function sampleLum(ctx, box) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, size = 7;
+    const x = Math.max(0, Math.min(W - size, Math.round(box.x + box.w / 2 - size / 2)));
+    const y = Math.max(0, Math.min(H - size, Math.round(box.y + box.h / 2 - size / 2)));
+    try {
+      const d = ctx.getImageData(x, y, Math.min(size, W - x), Math.min(size, H - y)).data;
+      let sum = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { sum += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]; n++; }
+      return n ? sum / n : 128;
+    } catch { return 128; }
   }
   function tintCanvas(src, color) {
     const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
@@ -3712,6 +3959,128 @@
     return tpl._refBg;
   }
 
+  // Keep the actual paper, grain and lighting from non-photo references. The
+  // quote is already removed by getClean; remove detected branding and labels
+  // too so they can be drawn crisply in their proper positions later.
+  function referenceSurface(tpl) {
+    if (tpl._surfaceBg) return tpl._surfaceBg;
+    const base = getClean(tpl), marks = [];
+    const branding = refBrand(tpl);
+    if (branding?.title) marks.push(branding.title.box);
+    if (branding?.logo) marks.push(branding.logo.box);
+    for (const label of tpl.family?.variations?.[0]?.labels || []) if (label.box) marks.push(label.box);
+    tpl._surfaceBg = marks.length ? inpaint(base, marks) : base;
+    return tpl._surfaceBg;
+  }
+  // "A new colour each day" (like a month of the same crumpled paper in olive, crimson, teal, mustard…):
+  // the reference's own texture — creases, speckles, grain — laid over a new flat colour.
+  function surfaceDetail(tpl, W, H) {
+    const k = `${W}x${H}`;
+    if (tpl._detail && tpl._detail.k === k) return tpl._detail.c;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    drawCover(x, referenceSurface(tpl), 0, 0, W, H, .5, .5);
+    const img = x.getImageData(0, 0, W, H), d = img.data;
+    let mean = 0;
+    for (let i = 0; i < d.length; i += 4) mean += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
+    mean /= d.length / 4;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = clampN(128 + (.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2] - mean) * 1.1, 0, 255);
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+    x.putImageData(img, 0, 0);
+    tpl._detail = { k, c };
+    return c;
+  }
+  // One day's background: the reference's texture turned/flipped/zoomed so its creases fall elsewhere,
+  // over the day's colour — sometimes a soft shift into a related second colour — with light from a
+  // different side each day. Same kind of surface every day, never the same picture twice.
+  function drawTintedSurface(ctx, tpl, t, W, H) {
+    const hex = typeof t === 'string' ? t : t.hex, k = typeof t === 'string' ? 0 : t.look || 0;
+    const rnd = (i) => { const x = Math.sin((k + 1) * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x); };
+    ctx.save();
+    if (k % 3 === 1) { // a soft shift into a related colour
+      const [h, sat, l] = toHsl(hexRgb(hex)), a = rnd(1) * Math.PI * 2, r = Math.hypot(W, H) / 2;
+      const g = ctx.createLinearGradient(W / 2 - Math.cos(a) * r, H / 2 - Math.sin(a) * r, W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r);
+      g.addColorStop(0, hex); g.addColorStop(1, toHex(hslToRgb([(h + (rnd(2) < .5 ? -28 : 28) + 360) % 360, Math.min(1, sat * 1.05), Math.max(.08, l - .06)])));
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = hex;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'overlay';
+    const z = k ? 1 + rnd(3) * .45 : 1, fx = k && rnd(4) < .5 ? -1 : 1, fy = k && rnd(5) < .5 ? -1 : 1;
+    ctx.save(); ctx.translate(W / 2 + (rnd(7) - .5) * W * (z - 1) * .9, H / 2 + (rnd(8) - .5) * H * (z - 1) * .9); // never past an edge
+    ctx.scale(fx * z, fy * z);
+    if (k && W === H && rnd(6) < .5) ctx.rotate(Math.PI / 2);
+    ctx.drawImage(surfaceDetail(tpl, W, H), -W / 2, -H / 2); ctx.restore();
+    if (k) { // light from a new side each day: a soft glow there, a little shade opposite
+      const a = rnd(9) * Math.PI * 2, R = Math.hypot(W, H) * .75, lx = W / 2 + Math.cos(a) * W * .45, ly = H / 2 + Math.sin(a) * H * .45;
+      ctx.globalCompositeOperation = 'soft-light';
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, R);
+      g.addColorStop(0, 'rgba(255,255,255,.35)'); g.addColorStop(.55, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(0,0,0,.35)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+  }
+  // The reference's average colour and whether it is one flat colour with a texture (paper, card, fabric).
+  function surfaceTone(tpl) {
+    if (tpl._tone) return tpl._tone;
+    const c = document.createElement('canvas'); c.width = c.height = 8;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.filter = 'blur(1px)'; x.drawImage(referenceSurface(tpl), 0, 0, 8, 8);
+    const d = x.getImageData(0, 0, 8, 8).data, n = d.length / 4, m = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / n;
+    let sd = 0;
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) sd += (d[i + j] - m[j]) ** 2 / (n * 3);
+    let cx = 0, cy = 0, ws = 0, sat = 0; // how much the colours agree on one hue (a wall in light and shadow does)
+    for (let i = 0; i < d.length; i += 4) { const [h, sa] = toHsl([d[i], d[i + 1], d[i + 2]]); cx += Math.cos(h * Math.PI / 180) * sa; cy += Math.sin(h * Math.PI / 180) * sa; ws += sa; sat += sa / n; }
+    const oneHue = sat < .12 || Math.hypot(cx, cy) / Math.max(1e-6, ws) > .9;
+    // light-to-dark range at a coarse scale: paper with creases ≈ 5-10, a wall with soft shadows ≈ 25-80, a photo more
+    const c2 = document.createElement('canvas'); c2.width = c2.height = 16;
+    const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.filter = 'blur(1px)'; x2.drawImage(referenceSurface(tpl), 0, 0, 16, 16);
+    const d2 = x2.getImageData(0, 0, 16, 16).data, L = [];
+    for (let i = 0; i < d2.length; i += 4) L.push(.299 * d2[i] + .587 * d2[i + 1] + .114 * d2[i + 2]);
+    L.sort((p, q) => p - q);
+    const range = L[230] - L[25], flat = range < 16 && Math.sqrt(sd) < 16;
+    return (tpl._tone = { hex: toHex(m), flat, light: relLum(m) > .4, wall: !flat && range >= 18 && range <= 95 && oneHue && sat < .45 && relLum(m) > .12 });
+  }
+  // A wide set of rich, muted colours (white text reads on every dark one) and soft pastels for light
+  // references. Each month: colours never used in past posts, in a new order, far from the days around them.
+  const TINTS_DARK = ['#7b2d43', '#1f5c5b', '#b0612e', '#3b4a7a', '#4d5e3a', '#8c3b2f', '#5b3a6e', '#a17a1f', '#2f4858', '#6e3b2e',
+    '#2d6a4f', '#9e4a5a', '#41546b', '#7a6a2e', '#335c67', '#8a5a44', '#4b3b5c', '#a3542b', '#25455e', '#6b4f3a', '#3e6259', '#8f3f55',
+    '#56607a', '#7d4e2d', '#2e3f4f', '#9b6b3c', '#5d6b45', '#6a2c3a', '#3f6f8a', '#80577a', '#9b2b30', '#2e5638', '#a8892b', '#4a6f70',
+    '#556b86', '#7d8f70', '#5e3553', '#9a4f35', '#2b3a57', '#664633', '#94606a', '#3c3f42', '#2d6772', '#4f6a2c', '#6d2232', '#3f3f78',
+    '#8f5a2e', '#244a44', '#7a5a78', '#66673f'];
+  const TINTS_LIGHT = ['#f3e3d3', '#dfe9dc', '#dde6f0', '#efdcdf', '#e6e0f0', '#f1e8c9', '#d9ebe8', '#ecdcc8', '#e3e8d2', '#f0dde8',
+    '#d8e2ea', '#efe6dc', '#dfeedf', '#e9e2d3', '#f2e0d6', '#e2e6ee', '#f4ead8', '#e4dceb', '#dcebf0', '#efe0cf', '#e7efe2', '#f2dfe3',
+    '#e0e4d6', '#ece4f2', '#f1e6e0', '#dbe6e0'];
+  const rgbDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  // The month's colours, planned once: day 1 the reference's own; then colours no past post used, each far
+  // from the 3 days before it, in an order that changes with the month's sheet.
+  function planTints(tpl, N, seedText = '') {
+    const tone = surfaceTone(tpl);
+    return planColours(tone.light ? TINTS_LIGHT : TINTS_DARK, tone.hex, N, seedText, 45);
+  }
+  function planColours(set, ownHex, N, seedText = '', ownGap = 45) {
+    const own = hexRgb(ownHex);
+    let seed = [...seedText].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    const past = (archive.prints || []).map((p) => { const m = [0, 0, 0]; for (let i = 0; i < 16; i++) for (let j = 0; j < 3; j++) m[j] += p.c[i * 3 + j] / 16; return m; });
+    let pool = set.filter((h) => rgbDist(hexRgb(h), own) > ownGap);
+    const fresh = pool.filter((h) => !past.some((m) => rgbDist(hexRgb(h), m) < 28)); // never a colour a past month used
+    if (fresh.length >= Math.min(N, pool.length) * .6) pool = fresh;
+    pool = pool.map((h) => [rnd(), h]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    const plan = [null], used = new Map();
+    for (let n = 1; n < N + 8; n++) { // (a few spare colours for "try another")
+      const recent = plan.slice(-3).map((h) => (h ? hexRgb(h) : own));
+      let best = null, bestScore = -1;
+      for (const h of pool) {
+        const score = Math.min(...recent.map((r) => rgbDist(hexRgb(h), r))) - (used.get(h) || 0) * 400;
+        if (score > bestScore) { best = h; bestScore = score; }
+      }
+      plan.push(best); used.set(best, (used.get(best) || 0) + 1);
+    }
+    return plan;
+  }
   // ---- New backgrounds generated from the reference --------------------------
   // The reference's colours (sky, ground, accent) drive painted scenes — clouds,
   // misty hills, window light, leaf shadows… — in several colour moods. The top
@@ -4076,7 +4445,8 @@
     return im;
   }
 
-  async function renderPattern({ pat, im, theme, v, text, W, H, logo, brand }) {
+  async function renderPattern({ pat, im, theme, v, text, W, H, logo, brand, edits = null }) {
+    const quoteEdit = edits && edits.quote || {};
     const pf = PATTERN_FONTS[v.f % PATTERN_FONTS.length];
     const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('400 20px Poppins')]);
@@ -4090,6 +4460,9 @@
     const g = patGeom(pat, W, H);
     const own = !!im.own;
     g.textY = Math.max(g.textY, headerBottom(W, pat.ref) + W * .035); // whisper starts below the fixed header
+    g.textX += clampN(quoteEdit.dx || 0, -.35, .35) * W;
+    g.textY += clampN(quoteEdit.dy || 0, -.35, .35) * H;
+    if (quoteEdit.align) align = quoteEdit.align;
 
     // 1. photo, softened to the matte look of the reference
     ctx.fillStyle = '#6f6a66'; ctx.fillRect(0, 0, W, H);
@@ -4140,13 +4513,14 @@
       gr.addColorStop(0, `rgba(16,20,28,${a})`); gr.addColorStop(.6, `rgba(16,20,28,${a * .75})`); gr.addColorStop(1, 'rgba(16,20,28,0)');
       ctx.fillStyle = gr; ctx.fillRect(0, 0, W, end);
     }
+    if (/^#[0-9a-f]{6}$/i.test(quoteEdit.color || '')) ink = quoteEdit.color;
     const inkLight = relLum(hexRgb(ink)) > .5;
 
     // 3. folded-paper texture: laid over the finished idea (foldPrint), the reference's own folds
 
     // 5. whisper, key phrase in bold italic
     const lh = 1.22;
-    const maxSize = Math.round(Math.min(W * .066, Math.max(W * .044, pat.lineH * W * pat.aspect)));
+    const maxSize = Math.round(Math.min(W * .066, Math.max(W * .044, pat.lineH * W * pat.aspect)) * clampN(quoteEdit.size || 1, .6, 1.5));
     let L = layoutRich(ctx, words, emph, pf, g.textW, g.textMaxH, maxSize, Math.round(W * .032), lh);
     let tw = g.textW;
     if (!L.fits && textBottom != null) L = layoutRich(ctx, words, emph, pf, tw, textBottom - g.textY, maxSize, Math.round(W * .02), lh); // stay beside the person: smaller text instead of wider
@@ -4165,13 +4539,13 @@
   // returns its design as a spec — photo area & filters, overlays, shapes, whisper
   // box & typography, header, labels. renderSpec() re-draws that design on any photo.
   // ---------------------------------------------------------------------------
-  async function analyzeStyle(tpl) {
+  async function analyzeStyle(tpl, instructions = '', avoid = []) {
     const img = tpl.img, iw = img.naturalWidth, ih = img.naturalHeight;
     const k = Math.min(1, 1568 / Math.max(iw, ih));
     const c = document.createElement('canvas'); c.width = Math.round(iw * k); c.height = Math.round(ih * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     const image = c.toDataURL('image/jpeg', .9).split(',')[1];
-    const res = await fetch('/api/design-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, mediaType: 'image/jpeg' }) });
+    const res = await fetch('/api/design-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, mediaType: 'image/jpeg', instructions, avoid }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.family || !(data.family.variations || []).length) throw new Error(data.error || `Server answered ${res.status}`);
     return data.family;
@@ -4196,18 +4570,26 @@
   const sameHash = (a, b) => a && b && a.reduce((n, v, i) => n + (v !== b[i]), 0) <= 6;
 
   // more = true: the next page of results for every scene, added to the photos already found.
-  async function findScenePhotos(tpl, more = false) {
-    const fam = tpl.family, ref = fam.variations.find((x) => x.uses_photo) || fam.variations[0];
+  // month = { scenes }: a whole month needs many photos — these scenes (each on its next page), a lower
+  // bar (anything the AI finds usable, not only its favourites) and more photos per scene.
+  async function findScenePhotos(tpl, more = false, month = null) {
+    const fam = tpl.family;
+    if (!fam.variations.some((x) => x.uses_photo)) { tpl.stock = []; return 0; }
+    const ref = fam.variations.find((x) => x.uses_photo);
     const [W, H] = $('#sizeSelect').value.split('x').map(Number);
-    const scenes = (fam.scenes || []).slice(0, 10), cands = [];
+    const scenes = month ? month.scenes.map((query) => ({ query })) : (fam.scenes || []).slice(0, 10), cands = [];
     tpl.photoPage = more ? (tpl.photoPage || 1) + 1 : 1;
     tpl.seenStock = more && tpl.seenStock ? tpl.seenStock : new Set();
+    if (!more || !tpl.pageOf) tpl.pageOf = new Map(); // the results page each scene is on
     const known = () => [...(more ? tpl.stock || [] : []), ...state.images, ...cands.map((c) => c.im)];
     let done = 0;
     await pool(scenes, 5, async (sc) => {
       try {
-        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(sc.query)}&page=${tpl.photoPage}`)).json();
-        for (const ph of photos.filter((p) => !tpl.seenStock.has(p.id)).slice(0, 4)) {
+        const page = tpl.pageOf.has(sc.query) ? tpl.pageOf.get(sc.query) + 1 : more && !month ? tpl.photoPage : 1;
+        tpl.pageOf.set(sc.query, page);
+        if (page > 12) return;
+        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(sc.query)}&page=${page}`)).json();
+        for (const ph of photos.filter((p) => !tpl.seenStock.has(p.id)).slice(0, month ? 6 : 4)) {
           tpl.seenStock.add(ph.id);
           try {
             const full = await loadImage(`/api/photo?id=${encodeURIComponent(ph.id)}`);
@@ -4217,6 +4599,7 @@
             img.getContext('2d').drawImage(full, 0, 0, img.width, img.height);
             const im = { id: `stock-${ph.id}`, name: sc.query, img, stock: true, credit: ph.creator, hash: photoHash(img) };
             if (known().some((k) => sameHash(k.hash || (k.img && (k.hash = photoHash(k.img))), im.hash))) continue; // same picture again
+            if (month && usedBefore(im)) continue; // published in a past month
             cands.push({ im, scene: sc.query, cost: specCrops(im, ref, W, H)[0].cost, score: 5 });
           } catch { /* skip this photo */ }
         }
@@ -4236,10 +4619,11 @@
       } catch { /* keep the calm-space check only */ }
     }
     const rank = (c) => c.score * 3 - c.cost / 10;
-    let keep = cands.filter((c) => (rated ? c.score >= 6 : c.cost < 40)).sort((a, b) => rank(b) - rank(a));
+    let keep = cands.filter((c) => (rated ? c.score >= (month ? 4 : 6) : c.cost < (month ? 60 : 40))).sort((a, b) => rank(b) - rank(a));
+    if (month) console.info(`Month backgrounds: ${cands.length} found, ${keep.length} kept`, cands.map((c) => `${c.scene}: ${c.score}`));
     if (keep.length < 10) keep = keep.concat(cands.filter((c) => !keep.includes(c) && (rated ? c.score >= 4 : c.cost < 60)).sort((a, b) => rank(b) - rank(a)).slice(0, 10 - keep.length)); // top up with the next best
     const perScene = {};
-    const picked = keep.filter((c) => (perScene[c.scene] = (perScene[c.scene] || 0) + 1) <= 2).map((c) => Object.assign(c.im, { aiScore: c.score }));
+    const picked = keep.filter((c) => (perScene[c.scene] = (perScene[c.scene] || 0) + 1) <= (month ? 4 : 2)).map((c) => Object.assign(c.im, { aiScore: c.score }));
     tpl.stock = more ? [...(tpl.stock || []), ...picked] : picked;
     tpl.stockRated = rated;
     return picked.length;
@@ -4323,19 +4707,494 @@
     return picked.length;
   }
 
-  function startStyleAnalysis(tpl) {
+
+  // Photo designs are always full-bleed and clean: no photo cropped into a circle, arch, card or band,
+  // no blur, no milky white washes, light tints, soft white orbs or light panels over the photo — the photo
+  // shows in its own clear colours. Only the template's own framing (design 1) is kept.
+  function fullBleedPhotos(family) {
+    const master = family.variations[0];
+    const light = (h) => /^#[0-9a-f]{6}$/i.test(h || '') && relLum(hexRgb(h)) > .35;
+    family.variations.forEach((v, i) => {
+      if (!v.uses_photo || !v.photo) return;
+      const keepFrame = i === 0 && master.photo.shape !== 'rect';
+      const ph = { ...v.photo, blur: 0, brightness: clampN(v.photo.brightness || 1, .9, 1.05), contrast: clampN(v.photo.contrast || 1, 1, 1.15), sepia: Math.min(clampN(v.photo.sepia || 0, 0, 1), .1) };
+      if (light(ph.tint_color) || ['screen', 'normal', 'soft-light'].includes(ph.tint_blend) && ph.tint_opacity > .15) ph.tint_opacity = light(ph.tint_color) ? 0 : Math.min(ph.tint_opacity || 0, .15);
+      v.photo = keepFrame ? ph : { ...ph, area: { x: 0, y: 0, w: 1, h: 1 }, shape: 'rect', corner_radius: 0, border_width: 0 };
+      v.overlays = (v.overlays || []).filter((o) => !light(o.color)).map((o) => ({ ...o, opacity: Math.min(clampN(o.opacity, 0, 1), .4) }));
+      v.shapes = (v.shapes || []).filter((x) => !['soft-orb', 'circle', 'rect'].includes(x.type));
+      if (v.whisper_style && light(v.whisper_style.panel_color)) v.whisper_style = { ...v.whisper_style, panel_opacity: 0 };
+    });
+    return family;
+  }
+
+  // ---- "Light and shadow on a wall" months -----------------------------------
+  // A plain wall in a soft colour with the shadow of palm fronds, a leafy branch, big leaves, window
+  // blinds or a window frame falling across one side; the whisper sits in the clear light on the other.
+  // Painted fresh every day — so never a background a past month used.
+  const WALLS = ['#efd6c2', '#f2f0ec', '#e2e5e8', '#cdbfb2', '#ecc9b8', '#d2b190', '#e9dcc8', '#d9dfd0', '#dfd9e4', '#e3b49b',
+    '#a7856b', '#ddd6cb', '#f4ecdc', '#e7cfcb', '#d6e0e3', '#c9b79c', '#e8d9b5', '#bfc8c0', '#b99782', '#f1e3d3', '#e6d3e0',
+    '#d3cbbd', '#efe2cf', '#cfd8d6', '#e9c7a8', '#9c8a7b'];
+  const SHADOW_KINDS = ['palm', 'branch', 'bigleaf', 'blinds', 'window', 'branchwindow'];
+  function planShadows(tpl, N, seedText = '') {
+    const cols = planColours(WALLS, surfaceTone(tpl).hex, N, seedText, 0);
+    let seed = [...seedText].reduce((a, ch) => (a * 33 + ch.charCodeAt(0)) >>> 0, 11);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    const kinds = SHADOW_KINDS.map((k) => [rnd(), k]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    // the shadow comes in from the left or right (never across the whisper), the whisper sits higher or lower
+    return cols.map((hex, n) => ({ shadow: true, hex: hex || cols[1], kind: kinds[n % kinds.length], side: (n + (n / 4 | 0)) % 2 ? 'right' : 'left', at: [.24, .34, .44][(n * 2 + (n / 3 | 0)) % 3], look: n }));
+  }
+  // Fine plaster grain (painted, so no trace of the reference's own shadows), centred on mid-grey.
+  function wallGrain(tpl, W, H) {
+    const k = `${W}x${H}`;
+    if (wallGrain.cache && wallGrain.cache.k === k) return wallGrain.cache.c;
+    const n = document.createElement('canvas'); n.width = W; n.height = H;
+    const x = n.getContext('2d'), img = x.createImageData(W, H), d = img.data;
+    let a = 987654321; // mulberry32: no visible weave in the grain
+    const r = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    for (let i = 0; i < d.length; i += 4) { const v = 128 + (r() - .5) * 60; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    x.putImageData(img, 0, 0);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cx = c.getContext('2d'); cx.filter = `blur(${Math.max(.6, W / 1500)}px)`; cx.drawImage(n, 0, 0);
+    wallGrain.cache = { k, c };
+    return c;
+  }
+  const SHADOW_PAD = .12; // the mask reaches past the edges so its blur never leaves a light border
+  function shadowMask(W, H, kind, side, rnd) {
+    const P = Math.round(W * SHADOW_PAD), c = document.createElement('canvas'); c.width = W + 2 * P; c.height = H + 2 * P;
+    const x = c.getContext('2d'); x.translate(P, P); x.fillStyle = '#000'; x.strokeStyle = '#000'; x.lineCap = 'round';
+    // where the plant grows in from: the shadow side
+    const from = { left: [-.08, .25 + rnd() * .5], right: [1.08, .25 + rnd() * .5], top: [.2 + rnd() * .6, -.08], bottom: [.2 + rnd() * .6, 1.08] }[side];
+    const toward = { left: 0, right: Math.PI, top: Math.PI / 2, bottom: -Math.PI / 2 }[side];
+    const leaf = (px, py, ang, len, wid) => {
+      x.save(); x.translate(px, py); x.rotate(ang);
+      x.beginPath(); x.moveTo(0, 0); x.bezierCurveTo(len * .25, -wid, len * .7, -wid * .9, len, 0); x.bezierCurveTo(len * .7, wid * .9, len * .25, wid, 0, 0); x.fill(); x.restore();
+    };
+    const stem = (n, stepK, width, leafFn, start = from, dir = toward + (rnd() - .5) * 1.0, curve = (rnd() - .5) * .12) => {
+      let px = start[0] * W, py = start[1] * H, a = dir;
+      x.lineWidth = W * width;
+      for (let s = 0; s < n; s++) {
+        const st = W * stepK * (.85 + rnd() * .3), nx = px + Math.cos(a) * st, ny = py + Math.sin(a) * st;
+        x.beginPath(); x.moveTo(px, py); x.lineTo(nx, ny); x.stroke();
+        leafFn(nx, ny, a, s, n);
+        px = nx; py = ny; a += curve + (rnd() - .5) * .08;
+      }
+    };
+    if (kind === 'palm') { // long fronds: a curving rib with many long, slim leaflets swept forward
+      for (let f = 0; f < 1 + (rnd() * 2 | 0); f++) {
+        const st = [from[0] + (rnd() - .5) * .15, from[1] + (rnd() - .5) * .4];
+        stem(24, .034, .004, (nx, ny, a, s, n) => {
+          const len = W * .26 * Math.sin(Math.PI * (s + 2) / (n + 3));
+          for (const sd of [-1, 1]) leaf(nx, ny, a + sd * (.62 + rnd() * .1), len, W * .007);
+        }, st);
+      }
+    } else if (kind === 'branch') { // leafy branches (olive / eucalyptus)
+      for (let b = 0; b < 3 + (rnd() * 2 | 0); b++) {
+        const st = [from[0] + (rnd() - .5) * .1, from[1] + (rnd() - .5) * .45];
+        stem(13, .055, .005, (nx, ny, a) => { for (const sd of [-1, 1]) if (rnd() < .9) leaf(nx, ny, a + sd * (.55 + rnd() * .45), W * (.075 + rnd() * .045), W * .024); }, st);
+      }
+    } else if (kind === 'bigleaf') { // a few big, tall leaves on long stems (like a peace lily)
+      for (let b = 0; b < 5 + (rnd() * 3 | 0); b++) {
+        const px = (from[0] + (rnd() - .5) * .3) * W, py = (from[1] + (rnd() - .5) * .45) * H, a = toward + (rnd() - .5) * 1.2, len = W * (.38 + rnd() * .25);
+        x.lineWidth = W * .007; x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * len * .5, py + Math.sin(a) * len * .5); x.stroke();
+        leaf(px + Math.cos(a) * len * .45, py + Math.sin(a) * len * .45, a + (rnd() - .5) * .5, len * .6, W * (.06 + rnd() * .04));
+      }
+    } else if (kind === 'blinds' || kind === 'window' || kind === 'branchwindow') {
+      // light through an opening onto a shaded wall: shade everything, then cut out the lit shape
+      x.globalAlpha = .55; x.fillRect(-P, -P, W + 2 * P, H + 2 * P); x.globalAlpha = 1; x.globalCompositeOperation = 'destination-out';
+      const sk = (side === 'left' ? 1 : -1) * (.35 + rnd() * .35), ox = side === 'left' ? W * .05 : side === 'right' ? W * .45 : W * .2, oy = side === 'top' ? H * .02 : H * (.15 + rnd() * .2);
+      x.transform(1, .1 * Math.sign(sk), sk, 1, ox, oy);
+      if (kind === 'blinds') { const sw = H * (.018 + rnd() * .012); for (let i = 0; i < 16; i++) x.fillRect(0, i * sw * 2.1, W * .55, sw); }
+      else { const pw = W * (.2 + rnd() * .05), ph = H * (.26 + rnd() * .06), g = W * .022; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) x.fillRect(i * (pw + g), j * (ph + g), pw, ph); }
+      x.setTransform(1, 0, 0, 1, P, P); x.globalCompositeOperation = 'source-over';
+      if (kind === 'branchwindow') stem(12, .055, .005, (nx, ny, a) => { for (const sd of [-1, 1]) if (rnd() < .85) leaf(nx, ny, a + sd * (.6 + rnd() * .4), W * (.07 + rnd() * .04), W * .022); });
+    }
+    return c;
+  }
+  function drawShadowWall(ctx, tpl, d, W, H) {
+    const look = d.look || 0, rnd = (() => { let sd = (look + 1) * 2654435761 >>> 0; return () => ((sd = (sd * 1103515245 + 12345) >>> 0) / 4294967296); })();
+    const wall = hexRgb(d.hex);
+    ctx.save();
+    ctx.fillStyle = d.hex; ctx.fillRect(0, 0, W, H);
+    // daylight from the open side, a little dimmer toward the shadow side
+    const lit = { left: [W, H * .2], right: [0, H * .2], top: [W * .5, H], bottom: [W * .5, 0] }[d.side] || [W * .8, H * .2];
+    const g = ctx.createRadialGradient(lit[0], lit[1], 0, lit[0], lit[1], Math.hypot(W, H) * .95);
+    g.addColorStop(0, 'rgba(255,248,236,.22)'); g.addColorStop(.6, 'rgba(255,248,236,0)'); g.addColorStop(1, 'rgba(0,0,0,.08)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    try { ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .4; ctx.drawImage(wallGrain(tpl, W, H), 0, 0); } catch {}
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    // the shadow: a soft penumbra plus a firmer core, in a deeper warm shade of the wall
+    const mask = shadowMask(W, H, d.kind, d.side, rnd), soft = W * (d.kind === 'palm' ? .004 + rnd() * .004 : d.kind === 'branch' || d.kind === 'bigleaf' ? .006 + rnd() * .008 : .008 + rnd() * .014);
+    const layer = (blur, a) => {
+      const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+      const P = Math.round(W * SHADOW_PAD); x.filter = `blur(${blur}px)`; x.drawImage(mask, -P, -P); x.filter = 'none';
+      x.globalCompositeOperation = 'source-in'; x.fillStyle = toHex(mix(wall, [70, 50, 40], .55)); x.fillRect(0, 0, W, H);
+      ctx.globalAlpha = a; ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(c, 0, 0);
+    };
+    layer(soft * 2.4, .38); layer(soft * .8, .42);
+    ctx.restore();
+  }
+  // Where the whisper goes on a shadow-wall day: in the clear light, away from the shadow.
+  function shadowSpec(spec, t) {
+    const ws = shadowLayout(spec.whisper, t.side, t.at), dark = relLum(hexRgb(t.hex)) < .3;
+    const ink = /^#[0-9a-f]{6}$/i.test(ws.style.color || '') ? ws.style.color : '#3b2f2a';
+    const color = dark ? '#ffffff' : contrast(hexRgb(ink), hexRgb(t.hex)) >= 4 ? ink : '#3b2f2a';
+    return { ...spec, uses_photo: false, overlays: [], shapes: [], labels: [], whisper: { ...ws, style: { ...ws.style, color } }, _surface: true, _tint: t };
+  }
+  function shadowLayout(ws, side, at = .3) {
+    const box = side === 'left' ? { x: .42, y: at, w: .48, h: .36 } : side === 'right' ? { x: .09, y: at, w: .48, h: .36 }
+      : side === 'top' ? { x: .14, y: .52, w: .72, h: .3 } : { x: .14, y: .22, w: .72, h: .3 };
+    return { ...ws, box, align: side === 'left' ? 'right' : side === 'right' ? 'left' : 'center', vertical: 'middle', panel_opacity: 0, shadow: false };
+  }
+
+  // ---- "Colour blur" months -----------------------------------------------------
+  // A soft, out-of-focus field of colour with heavy film grain (the December look): sweeping painterly
+  // swashes, drifting blobs, a light flare, long-exposure bands. New colours and a new shape every day,
+  // painted fresh, so never a background from a past month. The reference's own text layout is kept.
+  const BLUR_PALETTES = [
+    ['#7a3b2a', '#c4714f', '#e8c3a8', '#b9b6b8'], ['#e9b8c9', '#f6e3d8', '#b8c8e8', '#fbf3ec'], ['#8d9a6a', '#d9c7a0', '#f1e6d2', '#c4a1b8'],
+    ['#2e3a5c', '#8a7fb0', '#e7b7a3', '#f4dcc8'], ['#d96a3b', '#f2a66b', '#f8dcc1', '#a5594a'], ['#b7d3cf', '#eae2d6', '#f5c9b3', '#8fb0ad'],
+    ['#6b2d3c', '#c06c78', '#f0c4c0', '#e8dfd8'], ['#c9b8e8', '#f3e8f2', '#f7d3c3', '#a593cf'], ['#405a48', '#93a98b', '#e6dcc3', '#c2a07a'],
+    ['#f4d06f', '#f8ead0', '#e89b7b', '#fff8ea'], ['#1f2a2e', '#5b6d6f', '#c9a27a', '#e8d2b6'], ['#a7c7e7', '#f1e9df', '#e9b4a8', '#d7e3ef'],
+    ['#8a4f7d', '#d89bb5', '#f6d9d2', '#5e4a7a'], ['#c2a083', '#efe2d2', '#9fb3a8', '#e4c9b2'], ['#e07a5f', '#f2cc8f', '#f4f1de', '#81b29a'],
+    ['#3d405b', '#b07d8c', '#f0c6b4', '#e9e3dc'], ['#9e6b4a', '#d6a77a', '#f3e1c7', '#6e7f8f'], ['#d8e2dc', '#ffe5d9', '#ffcad4', '#f4acb7'],
+    ['#264653', '#2a9d8f', '#e9c46a', '#f4e3c8'], ['#b5838d', '#e5989b', '#ffcdb2', '#ffe8d6'], ['#6d597a', '#b56576', '#eaac8b', '#f6e0d0'],
+    ['#cfd6e4', '#f2efe9', '#e8c7c0', '#9aa8c2'], ['#7f5539', '#b08968', '#e6ccb2', '#ede0d4'], ['#5a7d9a', '#a8c0d4', '#f3dfc8', '#e2a68f'],
+    ['#efd3a8', '#f9efe1', '#d4a5a5', '#c7b9a3'], ['#4a3f6b', '#9d7bb0', '#f2b5a0', '#f7e6da'], ['#a3b18a', '#dad7cd', '#f1d6c1', '#588157'],
+    ['#c1666b', '#e4b4a8', '#f4ebe1', '#7a8b99'], ['#e6c07b', '#f3e3c3', '#b9a7c9', '#f8f1e6'], ['#355070', '#6d597a', '#e56b6f', '#eaac8b'],
+    ['#d4c1ec', '#f7eef0', '#bfe1e5', '#ecd2c4'], ['#8c5e58', '#c99d8f', '#eadbd2', '#b7b2a8'],
+  ];
+  const BLUR_STYLES = ['swash', 'mesh', 'flare', 'bands', 'drift'];
+  function planBlurs(tpl, N, seedText = '') {
+    let own = '#000000';
+    try { own = surfaceTone(tpl).hex; } catch {}
+    const order = planColours(BLUR_PALETTES.map((x) => x[0]), own, N, seedText, 0); // past posts' colours left out, neighbours far apart
+    let seed = [...seedText].reduce((a, ch) => (a * 43 + ch.charCodeAt(0)) >>> 0, 17);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    const styles = BLUR_STYLES.map((k) => [rnd(), k]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    return order.map((h, n) => {
+      const p = (BLUR_PALETTES.find((x) => x[0] === h) || BLUR_PALETTES[n % BLUR_PALETTES.length]).slice();
+      if (n % 3 === 1) p.reverse(); // the light end leads on some days, the deep end on others
+      return { blur: true, palette: p, style: styles[n % styles.length], look: n };
+    });
+  }
+  function drawBlurField(ctx, d, W, H) {
+    let sd = (d.look + 7) * 2654435761 >>> 0;
+    const rnd = () => ((sd = (sd * 1103515245 + 12345) >>> 0) / 4294967296);
+    const S = 180, sc = document.createElement('canvas'); sc.width = sc.height = S; // painted small, blurred, then enlarged: perfectly smooth
+    const x = sc.getContext('2d'), [a, b, c, e] = d.palette;
+    const blob = (cx, cy, r, col, al = 1) => { const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, rgba(col, al)); g.addColorStop(1, rgba(col, 0)); x.fillStyle = g; x.fillRect(0, 0, S, S); };
+    const flip = rnd() < .5, ang = (flip ? -1 : 1) * (.75 + rnd() * .5);
+    x.fillStyle = a; x.fillRect(0, 0, S, S);
+    x.filter = `blur(${S * .06}px)`;
+    if (d.style === 'swash') { // long painterly strokes sweeping across on a diagonal
+      x.save(); x.translate(S / 2, S / 2); x.rotate(ang);
+      const cols = [b, c, e, c, b];
+      let y = -S * (.15 + rnd() * .2);
+      for (const col of cols) { const h = S * (.08 + rnd() * .14); x.globalAlpha = .6 + rnd() * .35; x.fillStyle = col; x.fillRect(-S, y, S * 2, h); y += h * (.6 + rnd() * .6); }
+      x.restore(); x.globalAlpha = 1;
+    } else if (d.style === 'mesh') { // drifting blobs of colour
+      x.filter = 'none';
+      for (const [col, al] of [[b, .95], [c, .9], [e, .8], [b, .5], [c, .6]]) blob(S * rnd(), S * rnd(), S * (.3 + rnd() * .35), col, al);
+    } else if (d.style === 'flare') { // light pouring in from one corner, the deep colour in the other
+      x.filter = 'none';
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      const k = (rnd() * 4) | 0, cx = k % 2 ? S : 0, cy = k > 1 ? S : 0;
+      blob(S - cx, S - cy, S * (.8 + rnd() * .3), a, .95); blob(cx, cy, S * .7, e, .9); blob(S * (.3 + rnd() * .4), S * (.3 + rnd() * .4), S * .35, b, .55);
+    } else if (d.style === 'bands') { // soft vertical bands, like a long exposure
+      let xx = -S * .1;
+      while (xx < S * 1.1) { const w = S * (.06 + rnd() * .2); x.globalAlpha = .55 + rnd() * .45; x.fillStyle = [b, c, e, a][(rnd() * 4) | 0]; x.fillRect(xx, -S * .1, w, S * 1.2); xx += w; }
+      x.globalAlpha = 1;
+    } else { // drift: a two-colour sweep with one soft cloud and one streak
+      x.filter = 'none';
+      const R = S * .75, g = x.createLinearGradient(S / 2 - Math.cos(ang) * R, S / 2 - Math.sin(ang) * R, S / 2 + Math.cos(ang) * R, S / 2 + Math.sin(ang) * R);
+      g.addColorStop(0, a); g.addColorStop(.5, c); g.addColorStop(1, e); x.fillStyle = g; x.fillRect(0, 0, S, S);
+      blob(S * (.2 + rnd() * .6), S * (.2 + rnd() * .6), S * .45, b, .8);
+      x.filter = `blur(${S * .05}px)`; x.save(); x.translate(S / 2, S / 2); x.rotate(-ang * .7); x.globalAlpha = .55; x.fillStyle = c; x.fillRect(-S, -S * .05, S * 2, S * .12); x.restore(); x.globalAlpha = 1;
+    }
+    x.filter = 'none';
+    const s2 = document.createElement('canvas'); s2.width = s2.height = S; const y2 = s2.getContext('2d');
+    y2.filter = `blur(${S * .035}px)`; y2.drawImage(sc, -S * .1, -S * .1, S * 1.2, S * 1.2); // blur once more, edges kept full
+    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(s2, S * .04, S * .04, S * .92, S * .92, 0, 0, W, H);
+    ctx.restore();
+    filmGrain(ctx, W, H, .5 + rnd() * .15); // the reference's fine film grain (it also hides any banding)
+  }
+  // A colour-blur day: the reference's own layout on a new field; the text colour is chosen from the field.
+  function blurSpec(spec, t) {
+    return { ...spec, uses_photo: false, overlays: [], shapes: [], labels: [], photo: { ...(spec.photo || {}), area: { x: 0, y: 0, w: 0, h: 0 } },
+      // the December series' type: a light geometric sans in italic
+      whisper: { ...spec.whisper, panel_opacity: 0, shadow: false, quote_marks: false, emphasis: 'none',
+        style: { ...spec.whisper.style, font_family: 'Poppins', font_weight: 300, italic: true, uppercase: false, letter_spacing: 0 } }, _tint: t };
+  }
+  // Text on a blur: a deep shade of the colour behind it on light fields, white on deep ones.
+  function blurInk(src, box) {
+    const bg = regionColour(src, box), [h, s] = toHsl(bg), white = [255, 255, 255];
+    let deep = [42, 29, 26];
+    for (let l = .26; l > .05; l -= .04) { deep = hslToRgb([h, Math.min(.55, Math.max(.3, s)), l]).map(Math.round); if (contrast(deep, bg) >= 4.5) break; }
+    // judged against the lightest and darkest parts behind the text, not just their average:
+    // the reference's deep tone on light fields, white on deep and mid-tone ones
+    const st = lumStats(src, box), lo = [st.lo, st.lo, st.lo], hi = [st.hi, st.hi, st.hi];
+    const dW = contrast(deep, lo), wW = contrast(white, hi);
+    return { ink: wW > dW * 1.1 ? '#ffffff' : toHex(deep), score: Math.max(dW, wW) };
+  }
+
+  // ---- "Notes card" months ------------------------------------------------------
+  // A cream phone-Notes card in the middle ("< Notes", undo/redo, share, more) with the whisper selected:
+  // each line on a yellow highlight bar between two selection handles. Behind it a soft gradient that is
+  // new every day — sweeps, orbs, mesh blobs, a fade into a deep colour, blurred streaks, dark glows — with grain.
+  const CARD_SCHEMES = [
+    ['#ff7a5c', '#ffa27a', '#ffc98e'], ['#f6b8d1', '#a9d8f5', '#fde7a6'], ['#ff8a3d', '#ffb36b', '#ffe2b8'], ['#f04a3a', '#ff8f6b', '#fbefe6'],
+    ['#f9d6c8', '#fbe9df', '#f4b6a2'], ['#fff6db', '#f7e26b', '#fffaf0'], ['#8fa8b8', '#e9c8b0', '#c7d4dc'], ['#0d1f5c', '#4a5ea8', '#f6f2ea'],
+    ['#ff7b00', '#ffb35c', '#fff3e6'], ['#2f5a2e', '#7fae6a', '#d9e8c4'], ['#2a1a1a', '#6b3a34', '#b0776b'], ['#0f4c6b', '#5a9fb0', '#efe9e1'],
+    ['#b9a6f5', '#e4dcff', '#8b6ff0'], ['#f3d5dc', '#e8b8c6', '#fbf1f3'], ['#a8e6cf', '#5cc6c0', '#effaf6'], ['#5b2a86', '#f08a4b', '#ffcf9e'],
+    ['#9cc9ef', '#dbeaf7', '#fdf6e9'], ['#c8643c', '#e8b48a', '#f7e7d4'], ['#0f6b4f', '#9bd35a', '#eef8dc'], ['#7a1f3d', '#d9707f', '#f6dde2'],
+    ['#1f3fb8', '#38b6d8', '#e9f6fb'], ['#a68a1f', '#d7c46a', '#f5efcf'], ['#d98f8f', '#f2c2a8', '#fbeee6'], ['#2b2b30', '#c9852b', '#f1c27d'],
+  ];
+  const CARD_STYLES = ['sweep', 'orb', 'mesh', 'fade', 'streak', 'glow'];
+  function planCards(N, seedText = '') {
+    const order = planColours(CARD_SCHEMES.map((x) => x[0]), '#000000', N, seedText, 0); // a new order each month; colours past posts used are left out
+    let seed = [...seedText].reduce((a, ch) => (a * 37 + ch.charCodeAt(0)) >>> 0, 5);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    const styles = CARD_STYLES.map((k) => [rnd(), k]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    return order.map((h, n) => ({ card: true, scheme: CARD_SCHEMES.find((x) => x[0] === h) || CARD_SCHEMES[n % CARD_SCHEMES.length], style: styles[n % styles.length], look: n }));
+  }
+  function drawCardBackground(ctx, d, W, H) {
+    let sd = (d.look + 3) * 2654435761 >>> 0;
+    const rnd = () => ((sd = (sd * 1103515245 + 12345) >>> 0) / 4294967296);
+    const [a, b, c] = d.scheme, blob = (x, y, r, col, al = 1) => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, rgba(col, al)); g.addColorStop(1, rgba(col, 0)); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); };
+    ctx.save();
+    if (d.style === 'sweep') {
+      const an = rnd() * Math.PI * 2, R = Math.hypot(W, H) / 2, g = ctx.createLinearGradient(W / 2 - Math.cos(an) * R, H / 2 - Math.sin(an) * R, W / 2 + Math.cos(an) * R, H / 2 + Math.sin(an) * R);
+      g.addColorStop(0, a); g.addColorStop(.55, b); g.addColorStop(1, c); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else if (d.style === 'orb') {
+      ctx.fillStyle = c; ctx.fillRect(0, 0, W, H);
+      blob(W * (.3 + rnd() * .4), H * (.3 + rnd() * .4), W * (.55 + rnd() * .2), a, .95); blob(W * rnd(), H * rnd(), W * .45, b, .6);
+    } else if (d.style === 'mesh') {
+      ctx.fillStyle = c; ctx.fillRect(0, 0, W, H);
+      for (const [col, al] of [[a, .9], [b, .85], [a, .5], [b, .6]]) blob(W * rnd(), H * rnd(), W * (.4 + rnd() * .35), col, al);
+    } else if (d.style === 'fade') { // a light top fading into a deep colour (or the other way round)
+      const down = rnd() < .65, g = ctx.createLinearGradient(0, down ? 0 : H, 0, down ? H : 0);
+      g.addColorStop(0, c); g.addColorStop(.38, c); g.addColorStop(.62, b); g.addColorStop(1, a); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else if (d.style === 'streak') { // soft vertical streaks, like a long-exposure blur
+      const st = document.createElement('canvas'); st.width = 40; st.height = 1; const sx = st.getContext('2d');
+      for (let i = 0; i < 40; i++) { sx.fillStyle = [a, b, c][(rnd() * 3) | 0]; sx.fillRect(i, 0, 1, 1); }
+      ctx.imageSmoothingEnabled = true; ctx.filter = `blur(${W * .025}px)`; ctx.drawImage(st, -W * .08, -H * .08, W * 1.16, H * 1.16); ctx.filter = 'none';
+      const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, rgba(c, .35)); g.addColorStop(1, rgba(a, .25)); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else { // glow: a deep ground with light rising from one side
+      ctx.fillStyle = a; ctx.fillRect(0, 0, W, H);
+      blob(W * (.2 + rnd() * .6), H * (.85 + rnd() * .3), W * .85, b, .9); blob(W * rnd(), H * (1 + rnd() * .2), W * .45, c, .5);
+    }
+    ctx.restore();
+    filmGrain(ctx, W, H, .35 + rnd() * .3);
+  }
+  // The card, sized like the reference's (60% of the width, centred), grown to fit the whisper.
+  async function drawNotesDay(ctx, d, text, W, H) {
+    drawCardBackground(ctx, d, W, H);
+    const YEL = '#f2c200', BAR = 'rgba(247,226,140,.78)', INK = '#3d2b1f', CARD = '#fffbf6';
+    const cx = W * .2, cw = W * .6, colX = W * .257, colW = W * .493;
+    await Promise.all([document.fonts.load('400 40px Lora'), document.fonts.load('400 40px Inter')]).catch(() => {});
+    const words = text.replace(/\*/g, '').replace(/\s+/g, ' ').trim().split(' ');
+    let f = W * .031, lines = [];
+    for (; f > W * .019; f *= .94) {
+      ctx.font = `400 ${f}px Lora`;
+      lines = []; let cur = '';
+      for (const w of words) { const t = cur ? `${cur} ${w}` : w; if (ctx.measureText(t).width > colW * .94 && cur) { lines.push(cur); cur = w; } else cur = t; }
+      if (cur) lines.push(cur);
+      if (lines.length <= 7) break;
+    }
+    const pitch = f * 1.36, barH = f * 1.16, textH = lines.length * pitch - (pitch - barH);
+    // the reference's card is 0.454 of the width tall; a long whisper makes it taller, a short one sits centred in it
+    const ch = Math.max(W * .454, W * .151 + textH + W * .094), cy = (H - ch) / 2, area0 = W * .1, top0 = area0 + (ch - area0 - W * .045 - textH) / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.06)'; ctx.shadowBlur = W * .02; ctx.shadowOffsetY = W * .004;
+    ctx.fillStyle = CARD; ctx.beginPath(); ctx.roundRect(cx, cy, cw, ch, W * .06); ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    // toolbar
+    const ty = cy + W * .043, lw = Math.max(1.5, W * .0028);
+    ctx.strokeStyle = YEL; ctx.fillStyle = YEL; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(W * .247, ty - W * .013); ctx.lineTo(W * .228, ty); ctx.lineTo(W * .247, ty + W * .013); ctx.stroke();
+    ctx.font = `400 ${W * .029}px Inter, Helvetica, Arial`; ctx.textBaseline = 'middle'; ctx.fillText('Notes', W * .271, ty + W * .001);
+    const circ = (x, col) => { ctx.strokeStyle = col; ctx.lineWidth = lw * .5; ctx.beginPath(); ctx.arc(x, ty, W * .0195, 0, Math.PI * 2); ctx.stroke(); };
+    const arrow = (x, col, dir) => { // undo (dir 1) / redo (dir -1): a hook with an arrow head
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw * 1.1; const r = W * .0062, yT = ty - W * .006;
+      ctx.beginPath(); ctx.moveTo(x - dir * W * .006, yT); ctx.lineTo(x + dir * W * .002, yT);
+      ctx.arc(x + dir * W * .002, yT + r, r, -Math.PI / 2, Math.PI / 2, dir < 0); ctx.lineTo(x - dir * W * .007, yT + 2 * r); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - dir * W * .0115, yT); ctx.lineTo(x - dir * W * .005, yT - W * .0055); ctx.lineTo(x - dir * W * .005, yT + W * .0055); ctx.closePath(); ctx.fill();
+    };
+    circ(W * .483, YEL); arrow(W * .483, YEL, 1); circ(W * .537, '#b8b8b8'); arrow(W * .537, '#b8b8b8', -1);
+    ctx.strokeStyle = YEL; ctx.lineWidth = lw; const sx = W * .685; // share
+    ctx.beginPath(); ctx.moveTo(sx - W * .008, ty - W * .005); ctx.lineTo(sx - W * .017, ty - W * .005); ctx.lineTo(sx - W * .017, ty + W * .017); ctx.lineTo(sx + W * .017, ty + W * .017); ctx.lineTo(sx + W * .017, ty - W * .005); ctx.lineTo(sx + W * .008, ty - W * .005); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx, ty + W * .008); ctx.lineTo(sx, ty - W * .019); ctx.moveTo(sx - W * .007, ty - W * .012); ctx.lineTo(sx, ty - W * .019); ctx.lineTo(sx + W * .007, ty - W * .012); ctx.stroke();
+    ctx.lineWidth = lw; ctx.strokeStyle = YEL; ctx.fillStyle = YEL; ctx.beginPath(); ctx.arc(W * .756, ty, W * .0195, 0, Math.PI * 2); ctx.stroke(); // more
+    for (const dx of [-1, 0, 1]) { ctx.beginPath(); ctx.arc(W * .756 + dx * W * .0105, ty, W * .0032, 0, Math.PI * 2); ctx.fill(); }
+    // the selected whisper
+    const y0 = cy + top0;
+    lines.forEach((ln, i) => {
+      const y = y0 + i * pitch;
+      ctx.fillStyle = BAR; ctx.fillRect(colX, y, colW, barH);
+      ctx.fillStyle = INK; ctx.font = `400 ${f}px Lora`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ln, colX + colW / 2, y + barH * .54);
+    });
+    ctx.textAlign = 'left';
+    const handle = (x, yTop, yBot, dotY) => { ctx.strokeStyle = YEL; ctx.fillStyle = YEL; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yBot); ctx.stroke(); ctx.beginPath(); ctx.arc(x, dotY, W * .0055, 0, Math.PI * 2); ctx.fill(); };
+    const yl = y0 + (lines.length - 1) * pitch;
+    handle(colX, y0, y0 + barH, y0); handle(colX + colW, yl, yl + barH, yl + barH);
+    ctx.restore();
+  }
+  // Does the reference look like a Notes card: a big cream card in the middle with yellow highlights, on colour?
+  function looksLikeNotesCard(tpl) {
+    try {
+      const n = 54, c = document.createElement('canvas'); c.width = c.height = n;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(tpl.img, 0, 0, n, n);
+      const d = x.getImageData(0, 0, n, n).data;
+      let white = 0, yellow = 0, inner = 0, edgeWhite = 0, edge = 0;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const k = (j * n + i) * 4, [h, sa, l] = toHsl([d[k], d[k + 1], d[k + 2]]);
+        const isWhite = l > .93, inC = i > n * .25 && i < n * .75 && j > n * .32 && j < n * .68;
+        if (inC) { inner++; if (isWhite) white++; if (h > 38 && h < 62 && sa > .45 && l > .45 && l <= .93) yellow++; }
+        if (i < 3 || j < 3 || i >= n - 3 || j >= n - 3) { edge++; if (isWhite) edgeWhite++; }
+      }
+      return white / inner > .25 && yellow / inner > .08 && (white + yellow) / inner > .6 && edgeWhite / edge < .6;
+    } catch { return false; }
+  }
+
+  // ---- "Nature photo, film grain, pen marks" months --------------------------------
+  // A new nature photo each day (skies, sunsets, water, roads, forests, mountains, flowers…) with film grain;
+  // the whisper centred in the calmest part of the sky in a tall condensed serif, the key phrase in an
+  // accent colour, one word circled and one underlined by hand.
+  const FILM_SCENES = ['soft clouds sky', 'sunset sky clouds', 'sun rays through clouds', 'sunrise over field', 'water ripples sunlight',
+    'calm lake reflection', 'empty road horizon', 'forest path light', 'misty forest', 'misty mountains valley', 'wildflowers sunset',
+    'cosmos flowers sky', 'meadow grass wind', 'soft ocean waves', 'flowers behind frosted glass', 'blue sky white clouds', 'golden hour field',
+    'autumn trees light', 'snowy mountains', 'pastel sky dusk', 'lavender field', 'dew on leaves', 'sunlit wheat field', 'foggy hills morning'];
+  // A photo template (its own text laid on a moody photo, often a folded print): calm, cinematic, symbolic
+  // scenes — the photo can echo the whisper (hands, a notebook, a candle, water drops) — besides nature.
+  const CINEMA_SCENES = ['misty pine forest', 'hand writing notebook', 'incense smoke', 'sunset silhouette birds', 'hands sunset light',
+    'water drop ripple', 'meditation candle light', 'country road golden hour', 'sun rays over sea', 'cherry blossom blue sky',
+    'grass against blue sky', 'white silk fabric', 'candle flame dark', 'open book window light', 'lotus pond', 'feather soft light',
+    'mountain lake dawn', 'tea cup window light', 'footprints in sand', 'lantern at dusk', 'old wooden door light', 'rain on window',
+    'bare tree fog', 'full moon dusk sky', 'wildflowers at dusk', 'path through wheat field'];
+  const FILM_ACCENT_LIGHT = ['#ffcf8a', '#ffd9a0', '#ffb98a', '#a9d4ff', '#f7c6d9', '#c9f0b4'];
+  const FILM_ACCENT_DARK = ['#c2551f', '#2f6fd6', '#b23a48', '#7a4fbf', '#c27a12', '#2f8a5a'];
+  function filmScenes(seedText = '') {
+    let seed = [...seedText].reduce((a, ch) => (a * 41 + ch.charCodeAt(0)) >>> 0, 3);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    return FILM_SCENES.map((s) => [rnd(), s]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+  function filmSpec(spec, t) {
+    const ws = spec.whisper, ph = spec.photo || {};
+    return {
+      ...spec, uses_photo: true, overlays: [], shapes: [], labels: [],
+      photo: { ...ph, area: { x: 0, y: 0, w: 1, h: 1 }, shape: 'rect', corner_radius: 0, blur: 0, tint_opacity: 0, border_width: 0, brightness: 1, contrast: 1.03, saturation: Math.min(1.05, ph.saturation || 1), sepia: 0 },
+      whisper: { ...ws, align: 'center', vertical: 'middle', line_height: 1.06, emphasis: 'color', emphasis_color: '#ffcf8a', panel_opacity: 0, quote_marks: false, shadow: false,
+        style: { ...ws.style, font_family: 'Instrument Serif', font_weight: 400, italic: false, uppercase: false, size: .056, letter_spacing: -.01 } },
+      _film: t,
+    };
+  }
+  // The calmest band of the photo for the whisper (a plain sky, still water), below the header.
+  function filmBox(c, W, H) {
+    let best = null;
+    for (const fy of [.13, .22, .31, .4, .5]) {
+      const r = { x: W * .1, y: H * fy, w: W * .8, h: H * .26 }, s = lumStats(c, r), cost = s.hi - s.lo + fy * 18;
+      if (!best || cost < best.cost) best = { cost, r };
+    }
+    return { x: W * .12, y: best.r.y, w: W * .76, h: best.r.h };
+  }
+  // A hand-drawn ellipse around one key word and a swoosh under another, in the text's own colour.
+  function penMarks(ctx, boxes, size, color, look) {
+    if (!boxes.length) return;
+    const stop = /^(the|and|but|for|you|your|are|with|that|this|from|into|not|its|it's|has|have|was|will|of|to|in|on|is|a|an|as|by|be|or|at|so|if|we|our|all|can)$/i;
+    const clean = (t) => t.replace(/[^\p{L}\p{N}'’-]/gu, '');
+    const lines = [...new Set(boxes.map((b) => b.line))];
+    const groups = []; // runs of emphasised words on one line
+    boxes.forEach((b, k) => { if (!b.em) return; const g = groups[groups.length - 1]; if (g && g[g.length - 1].k === k - 1 && g[0].line === b.line) g.push({ ...b, k }); else groups.push([{ ...b, k }]); });
+    const longest = (list) => list.filter((b) => !stop.test(clean(b.t)) && clean(b.t).length > 2).sort((p, q) => clean(q.t).length - clean(p.t).length)[0];
+    let circ = null;
+    if (groups.length) { const g = groups[0]; circ = g.length <= 2 && g.reduce((a, b) => a + b.w, 0) < size * 7 ? g : [longest(g) || g[0]]; }
+    else { const w = longest(boxes); if (w) circ = [w]; }
+    const usedLine = circ ? circ[0].line : -1;
+    let under = groups.length > 1 && groups[groups.length - 1][0].line !== usedLine ? groups[groups.length - 1] : null;
+    if (!under) { const w = longest(boxes.filter((b) => b.line !== usedLine && clean(b.t).length >= 5)); if (w) under = [w]; }
+    if (under && under.length > 3) under = under.slice(-3);
+    ctx.save();
+    ctx.strokeStyle = color; ctx.globalAlpha = .92; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.shadowColor = 'transparent';
+    const wob = (i) => Math.sin(i * 1.7 + look) * size * .012;
+    if (circ) {
+      const x0 = Math.min(...circ.map((b) => b.x)), x1 = Math.max(...circ.map((b) => b.x + b.w)), y = circ[0].y;
+      const cx = (x0 + x1) / 2, cy = y + size * .52, rx = (x1 - x0) / 2 + size * .2, ry = size * .58, rot = -.05 + (look % 3) * .03;
+      ctx.lineWidth = Math.max(1.5, size * .045); ctx.beginPath();
+      for (let i = 0; i <= 60; i++) {
+        const a = Math.PI * 1.08 + i / 60 * Math.PI * 2.1, gx = Math.cos(a) * (rx + wob(i)), gy = Math.sin(a) * (ry + wob(i) * .6) - (i / 60) * size * .06;
+        const px = cx + gx * Math.cos(rot) - gy * Math.sin(rot), py = cy + gx * Math.sin(rot) + gy * Math.cos(rot);
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+    }
+    if (under && (!circ || under[0] !== circ[0])) {
+      const x0 = Math.min(...under.map((b) => b.x)) - size * .08, x1 = Math.max(...under.map((b) => b.x + b.w)) + size * .12, y = under[0].y + size * 1.02;
+      ctx.lineWidth = Math.max(1.5, size * .04); ctx.beginPath();
+      ctx.moveTo(x0, y + size * .02); ctx.quadraticCurveTo((x0 + x1) / 2, y + size * .16, x1, y - size * .04);
+      ctx.quadraticCurveTo(x1 - size * .25, y + size * .02, x1 - size * .55, y + size * .1); // the pen flicks back
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // How far apart the colours of a reference are (corners, edges, centre; grain and small text smoothed away).
+  function colourSpread(img) {
+    try {
+      const N = 24, c = document.createElement('canvas'); c.width = c.height = N;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.filter = 'blur(2px)'; x.drawImage(img, 0, 0, N, N);
+      const d = x.getImageData(0, 0, N, N).data, P = [];
+      for (const fy of [.15, .5, .85]) for (const fx of [.15, .5, .85]) { const i = ((fy * N | 0) * N + (fx * N | 0)) * 4; P.push([d[i], d[i + 1], d[i + 2]]); }
+      let sp = 0; for (const p of P) for (const q of P) sp = Math.max(sp, rgbDist(p, q));
+      return sp;
+    } catch { return 0; }
+  }
+  // A one-colour textured reference (paper, card, fabric): its month is the same surface in a new colour
+  // each day. Other references: a different design each day. A choice the user made by hand is kept.
+  function autoMonthMode(tpl) {
+    const sel = $('#monthMode');
+    if (!sel || sel.dataset.touched) return;
+    let mode = 'mix';
+    const byAi = { texture: 'tint', 'shadow-wall': 'shadow', 'notes-card': 'card', 'nature-photo': 'film', 'photo-template': 'same', 'colour-blur': 'blur', designs: 'mix' }[tpl.family && tpl.family.month_kind];
+    if (byAi === 'tint' && colourSpread(tpl.img) > 110) { sel.value = 'blur'; return; } // "one colour" but it holds several melting into each other: a colour blur
+    if (byAi) { sel.value = byAi; return; } // the AI said which kind of month the reference starts
+    try {
+      const t = surfaceTone(tpl);
+      if (looksLikeNotesCard(tpl)) mode = 'card'; // a Notes card with highlighted text on a gradient
+      else if (t.wall) mode = 'shadow'; // a plain wall in light and shadow
+      else if (!tpl.family.variations[0].uses_photo && t.flat) mode = 'tint'; // one flat colour with a texture
+      else if (tpl.family.variations[0].uses_photo && !(tpl.erase || []).length && !refBrand(tpl)?.title) mode = 'film'; // a bare photo: a nature photo each day
+    } catch {}
+    sel.value = mode;
+  }
+  function startStyleAnalysis(tpl, instructions = $('#designPrompt').value.trim()) {
+    const requestedPrompt = String(instructions || '').trim().slice(0, 2000);
+    const previousFamily = tpl.family, previousPrompt = tpl.promptUsed;
     tpl.aiState = 'reading';
-    tpl.specPromise = analyzeStyle(tpl).then(async (family) => {
-      tpl.family = family; tpl.spec = family.variations[0];
-      // realistic photo backgrounds (free CC0 photos) for the scenes the AI suggested; the
-      // template's style — its photo grade and folded-paper texture — is applied to them too
-      if (state.templates.includes(tpl)) setStatus('AI read the design — finding realistic backgrounds…');
-      await findScenePhotos(tpl).catch(() => { tpl.stock = []; });
+    tpl.specPromise = analyzeStyle(tpl, requestedPrompt).then(async (family) => {
+      fullBleedPhotos(family);
+      tpl.family = family; tpl.spec = family.variations[0]; tpl.familyMore = false;
+      autoMonthMode(tpl);
+      tpl.promptUsed = requestedPrompt;
+      tpl.stock = []; tpl.photoPage = 1; tpl.seenStock = new Set();
+      // Fetch candidate images only when the uploaded monthly concept is photographic.
+      if (family.variations.some((x) => x.uses_photo)) {
+        if (state.templates.includes(tpl)) setStatus('AI read the design — finding matching photo backgrounds…');
+        await findScenePhotos(tpl).catch(() => { tpl.stock = []; });
+      }
       tpl.aiState = 'done';
-      if (state.templates.includes(tpl)) setStatus(`AI matched the reference layout "${tpl.name}" and ${tpl.stockRated ? 'picked' : 'found'} ${tpl.stock.length} realistic backgrounds (${[...new Set(tpl.stock.map((x) => x.name))].join(', ') || 'none'}) — the template style is applied to your photos and to these.`);
+      if (state.templates.includes(tpl)) setStatus(family.variations.some((x) => x.uses_photo)
+        ? `AI matched the monthly concept in "${tpl.name}" and found ${tpl.stock.length} related photo backgrounds.`
+        : `AI matched the monthly concept in "${tpl.name}" and prepared ${family.variations.length} related design variations.`);
     }, (err) => {
-      tpl.aiState = 'failed'; tpl.aiError = err.message;
-      if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the template pattern instead.`, true);
+      tpl.aiError = err.message;
+      if (previousFamily) {
+        tpl.family = previousFamily; tpl.promptUsed = previousPrompt; tpl.aiState = 'done';
+        if (state.templates.includes(tpl)) setStatus(`Could not apply the new visual direction to "${tpl.name}" (${err.message}); keeping its previous analysis.`, true);
+      } else {
+        tpl.aiState = 'failed';
+        if (state.templates.includes(tpl)) setStatus(`AI could not read "${tpl.name}" (${err.message}) — using the template pattern instead.`, true);
+      }
     }).finally(() => { if (state.templates.includes(tpl)) renderTplList(); });
     return tpl.specPromise;
   }
@@ -4358,6 +5217,39 @@
 
   const clampN = (v, a, b) => Math.min(b, Math.max(a, Number.isFinite(v) ? v : a));
   const specBox = (b, W, H) => ({ x: clampN(b.x, 0, 1) * W, y: clampN(b.y, 0, 1) * H, w: clampN(b.w, 0, 1) * W, h: clampN(b.h, 0, 1) * H });
+  // Decorative shapes may run past the edges (rings or a box cut off by the canvas).
+  const shapeBox = (b, W, H) => ({ x: clampN(b.x, -.6, 1.6) * W, y: clampN(b.y, -.6, 1.6) * H, w: clampN(b.w, 0, 2) * W, h: clampN(b.h, 0, 2) * H });
+  // The series' signature motifs. Returns false for the plain shapes (drawn by the caller).
+  function drawMotif(ctx, s, r, sw, W, H) {
+    const col = specColor(s.color), a = clampN(s.opacity, 0, 1);
+    if (!['soft-orb', 'rings', 'corner-brackets', 'tick-divider'].includes(s.type) || a <= 0) return ['soft-orb', 'rings', 'corner-brackets', 'tick-divider'].includes(s.type);
+    ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = sw; ctx.lineCap = 'square';
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2, R = Math.min(r.w, r.h) / 2;
+    if (s.type === 'soft-orb') { // filled circle with a feathered, grainy edge
+      const c2 = /^#[0-9a-f]{6}$/i.test(s.color2 || '') ? s.color2 : s.color;
+      const g = ctx.createRadialGradient(cx - R * .2, cy + R * .15, 0, cx, cy, R);
+      g.addColorStop(0, specColor(s.color)); g.addColorStop(.62, specColor(c2, .92)); g.addColorStop(.86, specColor(c2, .45)); g.addColorStop(1, specColor(c2, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      filmGrain(ctx, W, H, .9, (x) => x.arc(cx, cy, R * .98, 0, Math.PI * 2));
+      return true;
+    }
+    if (s.type === 'rings') {
+      const n = Math.round(clampN(s.count || 6, 2, 12));
+      for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(cx, cy, R * (1 - i * .62 / n), 0, Math.PI * 2); ctx.stroke(); }
+    } else if (s.type === 'corner-brackets') {
+      const L = Math.min(r.w, r.h) * .09;
+      for (const [x, y, dx, dy] of [[r.x, r.y, 1, 1], [r.x + r.w, r.y, -1, 1], [r.x, r.y + r.h, 1, -1], [r.x + r.w, r.y + r.h, -1, -1]]) {
+        ctx.beginPath(); ctx.moveTo(x, y + dy * L); ctx.lineTo(x, y); ctx.lineTo(x + dx * L, y); ctx.stroke();
+      }
+    } else { // tick-divider: a rule with short ticks at both ends
+      const y = cy, t = Math.max(sw * 3, H * .007);
+      ctx.beginPath(); ctx.moveTo(r.x, y); ctx.lineTo(r.x + r.w, y);
+      ctx.moveTo(r.x, y - t); ctx.lineTo(r.x, y + t); ctx.moveTo(r.x + r.w, y - t); ctx.lineTo(r.x + r.w, y + t); ctx.stroke();
+    }
+    ctx.restore();
+    return true;
+  }
   const specColor = (hex, a = 1) => rgba(/^#[0-9a-f]{6}$/i.test(hex || '') ? hex : '#000000', clampN(a, 0, 1));
   function shapePath(ctx, r, shape, radius) {
     ctx.beginPath();
@@ -4386,22 +5278,53 @@
     let col = /^#[0-9a-f]{6}$/i.test(st.color || '') ? st.color : '#ffffff';
     const tw = Math.min(b.w, ctx.measureText(t).width), tx = align === 'right' ? b.x + b.w - tw : align === 'left' ? b.x : b.x + (b.w - tw) / 2;
     const l = regionLum(ctx.canvas, { x: tx, y: b.y + b.h / 2 - size * .6, w: Math.max(4, tw), h: size * 1.2 });
-    if (contrast(hexRgb(col), [l, l, l]) < 2.6) col = l > 140 ? '#2e2c33' : '#ffffff'; // a new background may hide it: switch to dark/light ink
+    col = readableInk(col, l);
     ctx.fillStyle = col; ctx.textBaseline = 'middle';
     ctx.textAlign = align === 'justify' ? 'center' : align;
     ctx.fillText(t, align === 'right' ? b.x + b.w : align === 'left' ? b.x : b.x + b.w / 2, b.y + b.h / 2);
     ctx.letterSpacing = '0px'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
   }
 
-  // Canvas background of a design: flat, gradient, glow, watercolour wash or paper.
+  // Fine monochrome film grain over a region (strength 0-1).
+  const grainTiles = new Map();
+  function filmGrain(ctx, W, H, strength, clip = null) {
+    const size = 256;
+    if (!grainTiles.has(size)) {
+      const t = document.createElement('canvas'); t.width = t.height = size;
+      const x = t.getContext('2d'), d = x.createImageData(size, size);
+      for (let i = 0; i < d.data.length; i += 4) { const v = 128 + (Math.random() + Math.random() + Math.random() - 1.5) * 120; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+      x.putImageData(d, 0, 0); grainTiles.set(size, t);
+    }
+    ctx.save();
+    if (clip) { ctx.beginPath(); clip(ctx); ctx.clip(); }
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = clampN(strength, 0, 1) * .55;
+    ctx.fillStyle = ctx.createPattern(grainTiles.get(size), 'repeat'); ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Canvas background of a design: flat, gradient, glow, mesh, watercolour wash or paper.
   function specBackground(ctx, bg, fallback, W, H, seed) {
     const cols = ((bg && bg.colors) || []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
     if (!cols.length) cols.push(/^#[0-9a-f]{6}$/i.test(fallback || '') ? fallback : '#e8e4df');
     const type = bg ? bg.type : 'solid';
     const stops = (g) => cols.forEach((c, i) => g.addColorStop(cols.length === 1 ? 0 : i / (cols.length - 1), c));
+    const fx = clampN(bg && Number.isFinite(bg.focus_x) ? bg.focus_x : .5, -.2, 1.2) * W, fy = clampN(bg && Number.isFinite(bg.focus_y) ? bg.focus_y : .42, -.2, 1.2) * H;
+    let sd0 = seed || 7;
+    const rnd0 = () => ((sd0 = (sd0 * 16807) % 2147483647) / 2147483647);
     if (type === 'solid' || cols.length === 1) { ctx.fillStyle = cols[0]; ctx.fillRect(0, 0, W, H); } else if (type === 'radial-glow') {
-      const g = ctx.createRadialGradient(W * .5, H * .42, 0, W * .5, H * .42, Math.hypot(W, H) * .62); stops(g);
+      const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, Math.hypot(Math.max(fx, W - fx), Math.max(fy, H - fy)) * 1.05); stops(g);
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else if (type === 'mesh') { // soft blurred colour blobs over the base colour
+      ctx.fillStyle = cols[0]; ctx.fillRect(0, 0, W, H);
+      const blobs = cols.slice(1), turn = ((Number.isFinite(bg.angle) ? bg.angle : 0) * Math.PI) / 180;
+      ctx.save(); ctx.filter = `blur(${Math.round(W * .09)}px)`;
+      blobs.forEach((c, i) => {
+        const a = turn + (i / blobs.length) * Math.PI * 2 + rnd0() * .6, d = .2 + rnd0() * .22;
+        const x = fx + Math.cos(a) * d * W, y = fy + Math.sin(a) * d * H, r = W * (.32 + rnd0() * .22);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, rgba(c, .95)); g.addColorStop(.6, rgba(c, .55)); g.addColorStop(1, rgba(c, 0));
+        ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      });
+      ctx.restore();
     } else { // CSS-style angle: 0 = to top, 90 = to right, 180 = to bottom
       const a = ((Number.isFinite(bg.angle) ? bg.angle : 180) * Math.PI) / 180, vx = Math.sin(a), vy = -Math.cos(a);
       const len = Math.abs(W * vx) + Math.abs(H * vy);
@@ -4426,10 +5349,182 @@
       ctx.restore();
     }
     const tex = Math.max(clampN(bg && bg.texture, 0, 1), type === 'paper' ? .5 : type === 'watercolor' ? .35 : 0);
+    if (tex > 0 && type !== 'paper' && type !== 'watercolor') { filmGrain(ctx, W, H, tex); return; } // colour fields: fine film grain
     if (tex > 0) {
       ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = tex * .7;
       ctx.drawImage(paperTexture(W, H, NO_FOLDS), 0, 0); ctx.restore(); // paper grain only — folds come only from a folded reference
     }
+  }
+
+  // Distinct related colorways for the same monthly design pattern. Rotate the
+  // template's hues while preserving each color's lightness and saturation.
+  const MONTHLY_PALETTES = [
+    null,
+    { name: 'Amber', hue: 38 },
+    { name: 'Ocean', hue: 205 },
+    { name: 'Lavender', hue: 270 },
+    { name: 'Rose', hue: 332 },
+    { name: 'Coral', hue: 14 },
+    { name: 'Sage', hue: 145 },
+    { name: 'Teal', hue: 185 },
+  ];
+  const MONTHLY_SHAPE_PACKS = [
+    (color) => [
+      { type: 'circle-outline', area: { x: .015, y: .2, w: .25, h: .25 }, color, color2: color, opacity: .38, stroke_width: .0025, corner_radius: 1 },
+      { type: 'circle-outline', area: { x: .79, y: .64, w: .18, h: .18 }, color, color2: color, opacity: .28, stroke_width: .002, corner_radius: 1 },
+    ],
+    (color) => [
+      { type: 'line', area: { x: .07, y: .18, w: .12, h: 0 }, color, color2: color, opacity: .42, stroke_width: .0025, corner_radius: 0 },
+      { type: 'line', area: { x: .07, y: .18, w: 0, h: .1 }, color, color2: color, opacity: .42, stroke_width: .0025, corner_radius: 0 },
+      { type: 'line', area: { x: .81, y: .76, w: .12, h: 0 }, color, color2: color, opacity: .42, stroke_width: .0025, corner_radius: 0 },
+      { type: 'line', area: { x: .93, y: .66, w: 0, h: .1 }, color, color2: color, opacity: .42, stroke_width: .0025, corner_radius: 0 },
+    ],
+    (color) => [
+      { type: 'circle', area: { x: .035, y: .29, w: .16, h: .16 }, color, color2: color, opacity: .1, stroke_width: 0, corner_radius: 1 },
+      { type: 'circle-outline', area: { x: .78, y: .58, w: .2, h: .2 }, color, color2: color, opacity: .35, stroke_width: .003, corner_radius: 1 },
+      { type: 'circle', area: { x: .84, y: .64, w: .08, h: .08 }, color, color2: color, opacity: .12, stroke_width: 0, corner_radius: 1 },
+    ],
+    (color) => [
+      { type: 'rect-outline', area: { x: .045, y: .16, w: .91, h: .68 }, color, color2: color, opacity: .24, stroke_width: .002, corner_radius: .035 },
+      { type: 'line', area: { x: .12, y: .78, w: .18, h: 0 }, color, color2: color, opacity: .35, stroke_width: .0025, corner_radius: 0 },
+    ],
+    (color) => [
+      { type: 'circle-outline', area: { x: .78, y: .18, w: .17, h: .17 }, color, color2: color, opacity: .34, stroke_width: .0025, corner_radius: 1 },
+      { type: 'rect-outline', area: { x: .035, y: .66, w: .19, h: .13 }, color, color2: color, opacity: .28, stroke_width: .002, corner_radius: .04 },
+      { type: 'line', area: { x: .74, y: .78, w: .18, h: 0 }, color, color2: color, opacity: .32, stroke_width: .002, corner_radius: 0 },
+    ],
+  ];
+  const MONTHLY_SHAPE_NAMES = ['orbit rings', 'corner lines', 'soft discs', 'fine frame', 'side motifs'];
+  const MONTHLY_VARIATION_COUNT = 1 + (MONTHLY_PALETTES.length - 1) * MONTHLY_SHAPE_PACKS.length;
+  function monthlyPaletteSpec(spec, index, shapeIndex = 0, allowShapeAccents = false) {
+    const palette = MONTHLY_PALETTES[index % MONTHLY_PALETTES.length];
+    if (!palette) return spec;
+    const sourceColors = [...(spec.background?.colors || []), spec.background_color]
+      .filter((c) => /^#[0-9a-f]{6}$/i.test(c || ''));
+    const chromatic = sourceColors.map((c) => toHsl(hexRgb(c))).filter(([, s, l]) => s > .08 && l > .08 && l < .92);
+    const baseHue = chromatic.length ? chromatic.sort((a, b) => b[1] - a[1])[0][0] : 0;
+    const shift = ((palette.hue - baseHue + 540) % 360) - 180;
+    const recolor = (hex, tintNeutral = false) => {
+      if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
+      const [h, s, l] = toHsl(hexRgb(hex));
+      if (s < .04 && !tintNeutral) return hex;
+      const nextSaturation = tintNeutral ? Math.max(s, .14) : Math.min(s, .88);
+      return toHex(hslToRgb([((h + shift) % 360 + 360) % 360, nextSaturation, l]));
+    };
+    const out = JSON.parse(JSON.stringify(spec));
+    out.surface_hue_shift = shift;
+    if (out.background) out.background.colors = (out.background.colors || []).map((c) => recolor(c, true));
+    out.background_color = recolor(out.background_color, true);
+    for (const overlay of out.overlays || []) overlay.color = recolor(overlay.color);
+    for (const shape of out.shapes || []) {
+      shape.color = recolor(shape.color);
+      shape.color2 = recolor(shape.color2);
+    }
+    if (out.photo && out.photo.tint_opacity > 0) out.photo.tint_color = recolor(out.photo.tint_color);
+    let motif = '';
+    if (allowShapeAccents) {
+      const shapeColors = (out.background?.colors || []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
+      const accent = shapeColors.find((c) => toHsl(hexRgb(c))[1] > .1) || out.background_color || '#ffffff';
+      const packIndex = ((shapeIndex + index) % MONTHLY_SHAPE_PACKS.length + MONTHLY_SHAPE_PACKS.length) % MONTHLY_SHAPE_PACKS.length;
+      out.shapes = [...(out.shapes || []), ...MONTHLY_SHAPE_PACKS[packIndex](accent)];
+      motif = ` with ${MONTHLY_SHAPE_NAMES[packIndex]}`;
+    }
+    if (out.uses_photo && out.photo) {
+      out.photo.tint_color = toHex(hslToRgb([palette.hue, .42, .52]));
+      out.photo.tint_opacity = Math.max(out.photo.tint_opacity || 0, .12);
+      if (!out.photo.tint_blend || out.photo.tint_blend === 'normal') out.photo.tint_blend = 'soft-light';
+    }
+    out.name = `${palette.name}${motif}`;
+    out.summary = `The same monthly design concept in a ${palette.name.toLowerCase()} palette${motif}.`;
+    return out;
+  }
+
+  // Whole month: soft colourways for colour-field designs, so no two nearby days share a colour family
+  // (the AI tends to keep every design in the template's hue). colors: centre/base first.
+  const COLOURWAYS = [
+    { name: 'Sunrise', colors: ['#fdf58a', '#fcc96b', '#fc9a5a', '#fdd2b4'], ink: '#8f2a36', accent: '#e8590c', line: '#9b2d3a' },
+    { name: 'Sage forest', colors: ['#cfe3d8', '#e9f0ee', '#2f8a64', '#8fbfa1'], ink: '#1f2d4a', accent: '#17706b', line: '#1b6a6a' },
+    { name: 'Cornflower', colors: ['#6a9fe0', '#4b86cf', '#3566b4'], ink: '#f6f2ea', accent: '#14284f', line: '#0b4fc0' },
+    { name: 'Pastel prism', colors: ['#f4dbe6', '#b7dcf0', '#f6c7da', '#f5e8c4'], ink: '#26324f', accent: '#a0168f', line: '#ffffff' },
+    { name: 'Lavender dusk', colors: ['#9d8ad8', '#7c68c4', '#5b4b9a'], ink: '#fbf7ff', accent: '#ffd27a', line: '#e9defc' },
+    { name: 'Teal mist', colors: ['#d4f1ee', '#a5ddd7', '#5fb3ad'], ink: '#123b3f', accent: '#b4481e', line: '#1d6b68' },
+    { name: 'Blush', colors: ['#fff4f0', '#ffd9cc', '#f7ad98'], ink: '#6e1b1b', accent: '#c2410c', line: '#b4533c' },
+    { name: 'Midnight', colors: ['#4b5f94', '#2c3e66', '#1b2747'], ink: '#f4efe6', accent: '#f5c56b', line: '#c9d5f2' },
+    { name: 'Golden sand', colors: ['#fff3d1', '#f8d98a', '#e9b04f'], ink: '#4a2f0e', accent: '#b23a14', line: '#8a5a1c' },
+    { name: 'Rose', colors: ['#fde2e4', '#f7b7c3', '#e88aa2'], ink: '#4a1730', accent: '#a3123f', line: '#9c2c55' },
+    { name: 'Mint lemon', colors: ['#f6fbd9', '#c9efcf', '#8fdcc0'], ink: '#1f3a2e', accent: '#d0512b', line: '#2f7a5c' },
+    { name: 'Plum', colors: ['#f7e3f0', '#e3b5d3', '#c77fb0'], ink: '#3d1035', accent: '#9d1f6c', line: '#7d2a63' },
+  ];
+  // A design's colour family: { h: hue of its most colourful background / orb colour, dark } or { neutral }.
+  // Two families are the same when their hues are within 40° (and both light or both dark).
+  const sameFamily = (a, b) => (a.neutral || b.neutral ? !!a.neutral === !!b.neutral && a.dark === b.dark : a.dark === b.dark && Math.min(Math.abs(a.h - b.h), 360 - Math.abs(a.h - b.h)) < 40);
+  // Average hue of colours, weighted by how colourful each is; nearly grey → neutral.
+  function familyOf(hsls) {
+    let x = 0, y = 0, wsum = 0, l = 0;
+    for (const [h, sa, li] of hsls) { const w = sa * (1 - Math.abs(li - .5) * 1.2); x += Math.cos(h * Math.PI / 180) * w; y += Math.sin(h * Math.PI / 180) * w; wsum += Math.max(0, w); l += li; }
+    const dark = l / Math.max(1, hsls.length) < .45;
+    if (wsum / Math.max(1, hsls.length) < .08) return { neutral: true, dark };
+    return { h: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, dark };
+  }
+  function colourFamily(spec) {
+    const cols = [...(spec.background?.colors || []), spec.background_color, ...(spec.shapes || []).filter((x) => x.type === 'soft-orb').flatMap((x) => [x.color, x.color2])]
+      .filter((c) => /^#[0-9a-f]{6}$/i.test(c || '')).map((c) => toHsl(hexRgb(c)));
+    return familyOf(cols);
+  }
+  // The colour family a finished image really shows (e.g. the template's own background on day 1).
+  async function imageFamily(blob) {
+    const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = c.height = 24;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, 24, 24); bmp.close && bmp.close();
+    const d = x.getImageData(0, 0, 24, 24).data, hsls = [];
+    for (let i = 0; i < d.length; i += 4) hsls.push(toHsl([d[i], d[i + 1], d[i + 2]]));
+    return familyOf(hsls);
+  }
+  // The design with a colourway: background, text, key phrase and motifs recoloured; layout untouched.
+  function applyColourway(spec, k) {
+    const cw = COLOURWAYS[k % COLOURWAYS.length], out = JSON.parse(JSON.stringify(spec)), c = cw.colors;
+    if (!out.background) out.background = { type: 'radial-glow', colors: [], angle: 180, texture: .3 };
+    if (out.background.type === 'solid') out.background.type = 'radial-glow';
+    out.background.colors = out.background.type === 'mesh' ? [c[c.length - 1], ...c.slice(0, -1)] : [...c];
+    out.background_color = c[0];
+    for (const o of out.overlays || []) o.color = c[c.length - 1];
+    for (const x of out.shapes || []) {
+      if (x.type === 'soft-orb' || x.type === 'circle' || x.type === 'rect') { x.color = c[1] || c[0]; x.color2 = c[c.length - 1]; } else { x.color = x.color2 = cw.line; }
+    }
+    out.whisper = { ...out.whisper, style: { ...out.whisper.style, color: cw.ink }, emphasis_color: cw.accent };
+    if (out.whisper.emphasis === 'none') out.whisper.emphasis = 'color';
+    if (out.whisper.panel_opacity > 0) out.whisper.panel_color = relLum(hexRgb(cw.ink)) > .5 ? '#1b1b2a' : '#ffffff';
+    out.labels = (out.labels || []).map((l) => ({ ...l, style: { ...l.style, color: cw.ink } }));
+    out.name = `${spec.name} · ${cw.name.toLowerCase()}`;
+    return out;
+  }
+
+  // Whole month: a design's own colours in another SHADE (lighter, deeper, warmer, cooler, softer,
+  // richer) — the same colour family, never a new hue. turn 0 = the design's own colours.
+  const MONTH_SHADES = [null,
+    { name: 'Lighter', dh: 0, ds: -.04, dl: .07 }, { name: 'Deeper', dh: 0, ds: .05, dl: -.08 },
+    { name: 'Warmer', dh: -14, ds: .03, dl: .01 }, { name: 'Cooler', dh: 14, ds: 0, dl: 0 },
+    { name: 'Softer', dh: 0, ds: -.14, dl: .04 }, { name: 'Richer', dh: 6, ds: .12, dl: -.04 }];
+  function monthShadeSpec(spec, turn) {
+    const sh = MONTH_SHADES[turn % MONTH_SHADES.length];
+    if (!sh) return spec;
+    const tone = (hex) => {
+      if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
+      const [h, sa, l] = toHsl(hexRgb(hex));
+      return toHex(hslToRgb([((h + sh.dh) % 360 + 360) % 360, Math.max(0, Math.min(1, sa + (sa > .04 ? sh.ds : 0))), Math.max(.02, Math.min(.98, l + sh.dl))]));
+    };
+    const out = JSON.parse(JSON.stringify(spec));
+    if (out.background) out.background.colors = (out.background.colors || []).map(tone);
+    out.background_color = tone(out.background_color);
+    for (const o of out.overlays || []) o.color = tone(o.color);
+    for (const x of out.shapes || []) { x.color = tone(x.color); x.color2 = tone(x.color2); }
+    if (out.uses_photo && out.photo && sh.dh) { // a photo: a faint warm / cool light, its grade kept
+      out.photo.tint_color = sh.dh < 0 ? '#ffb070' : '#7090d0';
+      out.photo.tint_opacity = Math.max(out.photo.tint_opacity || 0, .1);
+      if (!out.photo.tint_blend || out.photo.tint_blend === 'normal') out.photo.tint_blend = 'soft-light';
+    }
+    out.surface_hue_shift = (spec.surface_hue_shift || 0) + sh.dh; out.surface_light = sh.dl; // the template itself: its real surface, shaded
+    out.name = `${spec.name} · ${sh.name.toLowerCase()}`;
+    return out;
   }
 
   // Which crop of a photo keeps the whisper on calm space (sky, wall, blur) and off faces.
@@ -4468,66 +5563,48 @@
     return out;
   }
 
-  // Every AI design is a full-bleed photo post: no framed (arch / circle / card) photos,
-  // no decorative shapes, no solid panels hiding the photo, no flat painted backgrounds.
-  const photoOnlyCache = new WeakMap();
-  function photoOnly(sp) {
-    if (photoOnlyCache.has(sp)) return photoOnlyCache.get(sp);
-    const out = {
-      ...sp,
-      uses_photo: true,
-      shapes: [],
-      photo: { ...sp.photo, area: { x: 0, y: 0, w: 1, h: 1 }, shape: 'rect', corner_radius: 0, border_width: 0 },
-      overlays: (sp.overlays || []).filter((o) => o.type !== 'solid' || (o.opacity || 0) <= 0.45).map((o) => ({ ...o, corner_radius: 0 })),
-      whisper: { ...sp.whisper, panel_opacity: 0 },
-    };
-    photoOnlyCache.set(sp, out);
-    return out;
-  }
-
-  const REFERENCE_COLOR_MOODS = [
-    { id: 'reference', hue: null, saturation: 1, lightness: 1 },
-    { id: 'golden', hue: 38, saturation: 1.18, lightness: 1.03 },
-    { id: 'dusk', hue: 332, saturation: 1.12, lightness: .94 },
-    { id: 'sage', hue: 145, saturation: .85, lightness: 1.02 },
-    { id: 'twilight', hue: 226, saturation: 1.08, lightness: .82 },
-  ];
-
-  function recolorReferenceSpec(sp, colorIndex) {
-    const mood = REFERENCE_COLOR_MOODS[colorIndex % REFERENCE_COLOR_MOODS.length] || REFERENCE_COLOR_MOODS[0];
-    if (mood.hue === null) return sp;
-    const out = JSON.parse(JSON.stringify(sp));
-    const recolor = (hex) => {
-      if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex;
-      const [h, s, l] = toHsl(hexRgb(hex));
-      return toHex(hslToRgb([towardHue(h, mood.hue, .32), Math.min(.85, s * mood.saturation), Math.min(.92, l * mood.lightness)]));
-    };
-    if (out.background) {
-      if (out.background.colors) out.background.colors = out.background.colors.map(recolor);
-      if (out.background_color) out.background_color = recolor(out.background_color);
+  async function renderSpec({ spec: sp, tpl, im, v, text, W, H, logo, brand, edits = null, bare = false }) {
+    if (sp._tint && sp._tint.card) { // a Notes-card day: its own gradient, card and highlighted whisper
+      const cc = document.createElement('canvas'); cc.width = W; cc.height = H;
+      if (bare) drawCardBackground(cc.getContext('2d'), sp._tint, W, H); // WOT: the gradient alone
+      else await drawNotesDay(cc.getContext('2d'), sp._tint, text, W, H);
+      return await toJpeg(cc);
     }
-    for (const o of out.overlays || []) if (o.color) o.color = recolor(o.color);
-    for (const sh of out.shapes || []) { if (sh.color) sh.color = recolor(sh.color); if (sh.color2) sh.color2 = recolor(sh.color2); }
-    if (out.whisper) {
-      if (out.whisper.style && out.whisper.style.color) out.whisper.style.color = recolor(out.whisper.style.color);
-      if (out.whisper.emphasis_color) out.whisper.emphasis_color = recolor(out.whisper.emphasis_color);
-      if (out.whisper.panel_color) out.whisper.panel_color = recolor(out.whisper.panel_color);
-    }
-    if (out.header && out.header.style && out.header.style.color) out.header.style.color = recolor(out.header.style.color);
-    for (const lab of out.labels || []) if (lab.style && lab.style.color) lab.style.color = recolor(lab.style.color);
-    return out;
-  }
-
-  async function renderSpec({ spec: sp, tpl, im, v, text, W, H, logo, brand }) {
-    const ws = sp.whisper, st = ws.style, hd = sp.header;
+    const ws = sp.whisper, st = ws.style, hd = sp.header, quoteEdit = edits && edits.quote || {};
+    const textAlign = quoteEdit.align || ws.align;
     const styles = [st, { ...st, font_family: ws.emphasis_font_family, font_weight: ws.emphasis_weight, italic: true }, hd.style, ...(sp.labels || []).map((l) => l.style)];
     await Promise.all([...new Set(styles.map((s) => s.font_family))].map(loadFontFamily));
     await Promise.all(styles.map((s) => document.fonts.load(specFont(s, 40)).catch(() => {})));
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d');
 
-    // 1. background, then (photo designs) the photo in its area with its filters and tint
-    specBackground(ctx, sp.background, sp.background_color, W, H, 11 + v.c * 97 + (sp.name || '').length);
+    // 1. background, then (photo designs) the photo in its area with its filters and tint.
+    // Non-photo references use their cleaned source surface so real shadows,
+    // paper grain and lighting survive instead of being replaced by a generic texture.
+    if (sp._tint && sp._tint.blur) { // a new soft colour field with grain; its shapes repainted (same colours) until the whisper's area reads clearly
+      const wb = specBox(ws.box, W, H);
+      let best = null, last = null;
+      for (let k = 0; k < 5; k++) {
+        last = k ? { ...sp._tint, look: sp._tint.look + 101 * k } : sp._tint;
+        drawBlurField(ctx, last, W, H);
+        const sc = Math.min(blurInk(c, wb).score, blurInk(c, { x: W * .2, y: H * .03, w: W * .6, h: H * .13 }).score + .4); // the whisper's area and the header's
+        if (!best || sc > best.sc) best = { t: last, sc };
+        if (sc >= 3.6) break;
+      }
+      if (best.t !== last) drawBlurField(ctx, best.t, W, H);
+    } else if (tpl?.img && sp._tint && sp._tint.shadow) { // a new wall in light and shadow
+      drawShadowWall(ctx, tpl, sp._tint, W, H);
+    } else if (tpl?.img && sp.uses_photo === false && sp._surface && sp._tint) { // the template's own texture in a new colour
+      drawTintedSurface(ctx, tpl, sp._tint, W, H);
+    } else if (tpl?.img && sp.uses_photo === false && sp._surface) { // the template itself: its real surface
+      const shift = clampN(sp.surface_hue_shift || 0, -180, 180);
+      ctx.save();
+      if (shift || sp.surface_light) ctx.filter = `hue-rotate(${shift}deg) saturate(1.08) brightness(${1 + clampN(sp.surface_light || 0, -.3, .3) * 1.5})`;
+      drawCover(ctx, referenceSurface(tpl), 0, 0, W, H, .5, .5);
+      ctx.restore();
+    } else {
+      specBackground(ctx, sp.background, sp.background_color, W, H, 11 + v.c * 97 + (sp.name || '').length);
+    }
     const ph = sp.photo, pa = specBox(ph.area, W, H);
     const withPhoto = sp.uses_photo !== false && im && im.img;
     let avoid = [];
@@ -4549,6 +5626,7 @@
       if (ph.border_width > 0) { ctx.strokeStyle = specColor(ph.border_color); ctx.lineWidth = ph.border_width * W; shapePath(ctx, pa, ph.shape, ph.shape === 'rounded' ? (ph.corner_radius || .03) * W : 0); ctx.stroke(); }
     }
 
+    if (sp._film && withPhoto) filmGrain(ctx, W, H, .45); // the film look
     // 2. overlays (washes, gradients, vignettes, panels) in paint order
     // (the reference's folded-page texture is laid over the finished idea — see foldPrint)
 
@@ -4575,9 +5653,12 @@
       }
     }
 
+    if (bare) return await toJpeg(c); // WOT ("without text"): the background alone — no divider, whisper, labels, header or logo
+
     // 3. decorative shapes (lines, frames, dots)
     for (const s of sp.shapes || []) {
-      const r = specBox(s.area, W, H), sw = Math.max(1, (s.stroke_width || .003) * W);
+      const r = shapeBox(s.area, W, H), sw = Math.max(1, (s.stroke_width || .003) * W);
+      if (drawMotif(ctx, s, r, sw, W, H)) continue; // orb, rings, corner brackets, tick divider
       ctx.globalAlpha = clampN(s.opacity, 0, 1);
       ctx.fillStyle = ctx.strokeStyle = specColor(s.color); ctx.lineWidth = sw;
       if (s.color2 && s.color2 !== s.color && !s.type.endsWith('outline') && s.type !== 'line') {
@@ -4605,13 +5686,19 @@
       pf.emStyle = emphasis === 'bold' ? pf.style : 'italic';
       pf.bold = emphasis === 'italic' ? bw : ew;
     }
-    if (emphasis === 'color') o.emColor = specColor(ws.emphasis_color);
+    if (emphasis === 'color') o.emColor = /^#[0-9a-f]{6}$/i.test(ws.emphasis_color || '') ? ws.emphasis_color : specColor(ws.emphasis_color); // hex, so the readability check keeps it
     if (emphasis === 'highlight' || emphasis === 'underline') { o.mark = emphasis; o.markColor = specColor(ws.emphasis_color); }
-    let b = specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
+    let b = sp._film && withPhoto ? filmBox(c, W, H) : specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
     { const top = headerBottom(W, tpl) + W * .035; if (b.y < top) b = { ...b, h: Math.max(W * .12, b.h - (top - b.y)), y: top }; } // below the fixed header
     const manualTemplate = tpl && tpl.textManual && tpl.text;
     if (manualTemplate) {
       b = specBox(tpl.text, W, H);
+    }
+    b.x += clampN(quoteEdit.dx || 0, -.35, .35) * W;
+    b.y += clampN(quoteEdit.dy || 0, -.35, .35) * H;
+    if (b.w < W * .2 || b.h < H * .06 || b.x + b.w < W * .08 || b.y + b.h < H * .12) {
+      const top = Math.max(headerBottom(W, tpl) + W * .05, H * .26);
+      b = { x: W * .08, y: top, w: W * .84, h: Math.max(H * .24, H - top - W * .14) };
     }
     if (!manualTemplate && withPhoto && pa.w < W * .95 && overlapArea(b, pa) > b.w * b.h * .05) { // card/arch/side photo: keep the whisper beside or below it
       const m = W * .04;
@@ -4622,7 +5709,7 @@
       ].filter((r) => r.w > W * .3 && r.h > W * .12);
       if (room.length) Object.assign(b, room.reduce((a, r) => (r.w * r.h > a.w * a.h ? r : a)));
     }
-    const target = clampN(st.size, .015, .2) * W;
+    const target = clampN(st.size, .015, .2) * W * clampN(quoteEdit.size || 1, .6, 1.5);
     ctx.letterSpacing = `${(st.letter_spacing || 0) * target}px`;
     const lay = (bottom) => {
       let r = layoutRich(ctx, words, emph, pf, b.w, b.h * (bottom ? 1 : 1.25), Math.round(target * 1.1), Math.round(Math.max(W * .018, target * .45)), lh);
@@ -4630,6 +5717,12 @@
       return r;
     };
     let L = lay(null);
+    if (!L.fits) { // keep the entire quote visible if the template's original box is too small
+      const top = Math.max(headerBottom(W, tpl) + W * .035, Math.min(b.y, H * .24));
+      const safe = { x: W * .055, y: top, w: W * .89, h: H - top - W * .06 };
+      const expanded = layoutRich(ctx, words, emph, pf, safe.w, safe.h, Math.round(target), Math.max(10, Math.round(W * .012)), lh);
+      if (expanded.fits || expanded.size > L.size) { b = safe; L = expanded; }
+    }
     if (avoid.length && touches({ x: b.x, y: b.y, w: b.w, h: Math.max(b.h, L.lines.length * L.size * lh) }, avoid)) {
       // the whisper would sit on Pujya Gurudevshri: move it to the free space beside/above him
       const others = [];
@@ -4642,12 +5735,24 @@
     const th = L.lines.length * L.size * lh;
     let ty = ws.vertical === 'middle' ? b.y + (b.h - th) / 2 : ws.vertical === 'bottom' ? b.y + b.h - th : b.y;
     ty = clampN(ty, W * .02, H - th - W * .02);
-    const ink = specColor(st.color), inkRgb = hexRgb(/^#[0-9a-f]{6}$/i.test(st.color) ? st.color : '#ffffff');
+    const inkColor = /^#[0-9a-f]{6}$/i.test(quoteEdit.color || '') ? quoteEdit.color : st.color;
+    let ink = specColor(inkColor), inkRgb = hexRgb(/^#[0-9a-f]{6}$/i.test(inkColor) ? inkColor : '#ffffff'), photoShadow = false;
     if (ws.panel_opacity > 0) {
       const p = L.size * .8;
       ctx.fillStyle = specColor(ws.panel_color, ws.panel_opacity);
       shapePath(ctx, { x: b.x - p, y: ty - p, w: b.w + 2 * p, h: th + 2 * p }, 'rect', (ws.panel_radius || 0) * W); ctx.fill();
-    } else { // a new photo may be brighter/darker than the template's: add a soft scrim if the text would get lost
+    } else if (withPhoto) { // on a photo: judged against its light and dark parts; never a white haze
+      const box = { x: b.x, y: ty, w: b.w, h: th };
+      let k = busyInk(c, box, toHex(inkRgb), 3);
+      if (sp._film && !k.changed) { const st = lumStats(c, box); if (st.hi - st.lo > 95) k = { ink: '#ffffff', shade: .38, glow: true, changed: true }; } // leaves, branches: white on a soft shade
+      if (k.changed) {
+        ink = k.ink; inkRgb = hexRgb(k.ink); photoShadow = k.glow;
+        if (k.shade) softShade(ctx, box, k.shade);
+        o.bgLum = relLum(inkRgb) > .5 ? 45 : 215; // the emphasis colour is made readable against the same
+      }
+    } else if (sp._tint && sp._tint.blur) { // a colour blur: a deep shade of the field (or white on a deep one), no scrim
+      if (!/^#[0-9a-f]{6}$/i.test(quoteEdit.color || '')) { const k = blurInk(c, { x: b.x, y: ty, w: b.w, h: th }); ink = k.ink; inkRgb = hexRgb(k.ink); }
+    } else { // a new background may be brighter/darker than the template's: add a soft scrim if the text would get lost
       const l = regionLum(c, { x: b.x, y: ty, w: b.w, h: th });
       if (contrast(inkRgb, [l, l, l]) < 2.4) {
         const lightInk = relLum(inkRgb) > .5, cx = b.x + b.w / 2, cy = ty + th / 2, R = Math.max(b.w, th) * .75;
@@ -4661,14 +5766,23 @@
     if (ws.quote_marks) drawClear(ctx, W, H, avoid, [], (ctx) => {
       ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = ws.emphasis_color && ws.emphasis !== 'none' ? specColor(ws.emphasis_color) : ink;
       ctx.font = `700 ${L.size * 3}px "${ws.emphasis_font_family || st.font_family}"`; ctx.textBaseline = 'top';
-      ctx.textAlign = ws.align === 'center' ? 'center' : ws.align === 'right' ? 'right' : 'left';
-      ctx.fillText('“', ws.align === 'center' ? b.x + b.w / 2 : ws.align === 'right' ? b.x + b.w : b.x, Math.max(0, ty - L.size * 2.1));
+      ctx.textAlign = textAlign === 'center' ? 'center' : textAlign === 'right' ? 'right' : 'left';
+      ctx.fillText('“', textAlign === 'center' ? b.x + b.w / 2 : textAlign === 'right' ? b.x + b.w : b.x, Math.max(0, ty - L.size * 2.1));
       ctx.restore();
     }, true); // a quote mark that would sit on the person is left out
     ctx.fillStyle = ink;
-    if (ws.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0015; }
-    drawRich(ctx, L, b.x, ty, b.w, ws.align, pf, lh, o);
+    if (sp._film) { // the accent suits the ink and stands apart from the photo's own colour behind the text
+      const set = relLum(inkRgb) > .5 ? FILM_ACCENT_LIGHT : FILM_ACCENT_DARK, bgc = regionColour(c, { x: b.x, y: ty, w: b.w, h: th }), [bh, bs] = toHsl(bgc);
+      const dist = (h) => Math.abs(((toHsl(hexRgb(h))[0] - bh) % 360 + 540) % 360 - 180);
+      const ok = bs < .12 ? set : set.filter((h) => dist(h) > 50);
+      o.emColor = (ok.length ? ok : set)[(sp._film.look || 0) % (ok.length || set.length)];
+    }
+    const handMarks = !!(tpl && tpl.family && tpl.family.hand_marks); // circle / underline words only when the reference does
+    if (handMarks) o.boxes = [];
+    if (ws.shadow || photoShadow) { ctx.shadowColor = photoShadow ? 'rgba(0,0,0,.5)' : 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * (photoShadow ? .012 : .008); ctx.shadowOffsetY = W * .0015; }
+    drawRich(ctx, L, b.x, ty, b.w, textAlign, pf, lh, o);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    if (handMarks && o.boxes && o.boxes.length) penMarks(ctx, o.boxes, L.size, o.boxes.find((x) => !x.em)?.ink || o.boxes[0].ink, (sp._film && sp._film.look) || v.c || 0);
     ctx.letterSpacing = '0px';
 
     // 5. header: the fixed header is added to every idea afterwards (stampHeader)
@@ -4876,7 +5990,8 @@
   // Ink that stays readable on a colour.
   const darkInkFor = (P) => { const [h, s] = toHsl(P.mid); return toHex(hslToRgb([h, Math.min(.35, s), .16])); };
 
-  async function renderStyled({ style, pat, im, v, text, W, H, logo, brand, place }) {
+  async function renderStyled({ style, pat, im, v, text, W, H, logo, brand, place, edits = null }) {
+    const quoteEdit = edits && edits.quote || {};
     const pf = STYLE_FONTS[style.font];
     const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('600 20px Inter'), document.fonts.load('500 20px Inter'), document.fonts.load('700 20px Inter'), document.fonts.load('600 20px Poppins'), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('600 20px "Cormorant Garamond"')]);
@@ -4912,7 +6027,7 @@
     let tw = side ? W * .4 : W * (style.align === 'center' ? .8 : style.width || .72);
     let tx = zone === 'left' ? W * .08 : zone === 'right' ? W * .53 : style.align === 'center' ? (W - tw) / 2 : W * .09;
     const lh = style.lh || 1.2;
-    const maxSize = Math.round(W * style.max * (side ? .8 : 1));
+    const maxSize = Math.round(W * style.max * (side ? .8 : 1) * clampN(quoteEdit.size || 1, .6, 1.5));
     let L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .5 : .34), maxSize, Math.round(W * .028), lh);
     if (!L.fits) L = layoutRich(ctx, words, emph, pf, tw, H * (side ? .62 : .48), maxSize, Math.round(W * .022), lh);
     let th = L.lines.length * L.size * lh;
@@ -4928,6 +6043,9 @@
       }
     }
     ty = Math.max(ty, headerBottom(W) + W * (.035 + (style.headroom || 0))); // below the fixed header (and room for a quote mark or rule above the text)
+    tx += clampN(quoteEdit.dx || 0, -.35, .35) * W;
+    ty += clampN(quoteEdit.dy || 0, -.35, .35) * H;
+    const quoteAlign = quoteEdit.align || style.align;
     const lum = regionLum(c, { x: tx, y: ty, w: tw, h: th });
     const edgeLum = regionLum(c, { x: 0, y: zone.startsWith('top') ? H * .85 : 0, w: W, h: H * .15 });
     const P = patPalette(pat);
@@ -4938,7 +6056,8 @@
     d.accentHex = toHex(acc); d.accent = d.accentHex;
     if (style.id === 'glass') { d.snapshot = document.createElement('canvas'); d.snapshot.width = W; d.snapshot.height = H; d.snapshot.getContext('2d').drawImage(c, 0, 0); }
     const over = !style.decorate ? {} : style.id === 'quote' ? drawClear(ctx, W, H, sg.avoid, [], (x) => style.decorate(x, d), true).ret || {} : style.decorate(ctx, d) || {}; // a quote mark on the person is left out
-    const ink = over.ink || d.ink, shadow = over.shadow !== undefined ? over.shadow : relLum(hexRgb(ink)) > .5;
+    const ink = /^#[0-9a-f]{6}$/i.test(quoteEdit.color || '') ? quoteEdit.color : over.ink || d.ink;
+    const shadow = over.shadow !== undefined ? over.shadow : relLum(hexRgb(ink)) > .5;
     d.ink = ink;
 
     // 3. whisper (key phrase: accent colour, highlight or underline)
@@ -4948,7 +6067,7 @@
     if (style.mark === 'underline') { o.mark = 'underline'; o.markColor = o.emColor || d.accent; }
     ctx.fillStyle = ink;
     if (shadow) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = W * .008; ctx.shadowOffsetY = W * .0012; }
-    drawRich(ctx, L, tx, ty, tw, style.align, pf, lh, o);
+    drawRich(ctx, L, tx, ty, tw, quoteAlign, pf, lh, o);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
     // 4. header text + your logo — never on the person
@@ -5407,12 +6526,13 @@
   function seriesImages(T, images, W, H) {
     return [...images, ...state.nature.stock, ...seriesPainted()].filter((im) => !(T.skip && T.skip(im, W, H)) && (T.id === 'band' || !(seriesArea(im, W, H) && !seriesArea(im, W, H).box))); // no free space beside him: the colour band only
   }
-  async function renderSeries({ T, im, v, text, W, H }) {
+  async function renderSeries({ T, im, v, text, W, H, edits = null }) {
     const pf = seriesFont(T.fonts[v.f % T.fonts.length]);
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('500 30px Inter')]).catch(() => {});
     const words = parseWhisper(text), opts = emphasisOptions(words), emph = opts[v.a % opts.length];
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d');
+    ctx.__resultEdit = edits && edits.quote || null;
     const fit = (w, h, max, min, lh) => {
       let L = layoutRich(ctx, words, emph, pf, w, h, Math.round(W * max), Math.round(W * min), lh);
       if (!L.fits) L = layoutRich(ctx, words, emph, pf, w, h * 1.35, Math.round(W * max), Math.round(W * .02), lh);
@@ -5471,6 +6591,7 @@
       return sources;
     }
     for (const pat of pats) {
+      if (pat.ref && pat.ref.family) continue; // AI-derived monthly variations are added below
       // your photos (e.g. from a Drive folder), plus soft-focus / golden / twilight looks of them
       for (const im of images) {
         sources.push({ kind: 'pattern', pat, im });
@@ -5484,29 +6605,30 @@
         for (const mood of BG_MOODS) sources.push({ kind: 'pattern', pat, im: genBackground(pat, kind, mood, W, H), extra: images.length > 0 });
       }
     }
-    // Keep the exact AI-matched reference layout. Use uploaded photos first, then
-    // the reference photo and locally generated backgrounds — the template pattern
-    // is applied in every case; no alternate reference layout is used.
+    // Keep each AI-generated sister design. The template's background kind and visual
+    // concept are preserved; only photographic concepts receive alternate photo sources.
     const designed = new Set(pats.filter((p) => p.ref && p.ref.family));
     if (!designed.size) return sources;
     const out = sources.filter((s) => !(s.kind === 'pattern' && designed.has(s.pat)));
     for (const pat of designed) {
       const own = pat.ref && refBackground(pat.ref);
-      const fallbacks = [];
-      for (const im of images) {
-        fallbacks.push(im);
-        for (const look of PHOTO_LOOKS) fallbacks.push(photoLook(pat, im, look, W, H));
+      for (const [idx, spec] of (pat.ref.family.variations || []).entries()) {
+        let fallbacks;
+        if (spec.uses_photo) {
+          fallbacks = [];
+          for (const im of images) {
+            fallbacks.push(im);
+            for (const look of PHOTO_LOOKS) fallbacks.push(photoLook(pat, im, look, W, H));
+          }
+          fallbacks.push(...(pat.ref.stock || []));
+          if (!images.length && own) fallbacks.push(own);
+          if (!fallbacks.length) fallbacks.push({ id: `template-${pat.ref.id}`, name: pat.ref.name, img: pat.ref.img, own: true });
+        } else {
+          // A sentinel lets the normal spec renderer paint its generated non-photo background.
+          fallbacks = [{ id: `concept-${pat.ref.id}-${idx}`, name: spec.name || 'Template concept', none: true, img: null }];
+        }
+        for (const im of fallbacks) out.push({ kind: 'pattern', pat, spec, idx, im });
       }
-      for (const im of pat.ref.stock || []) fallbacks.push(im); // realistic photos, in the template's style
-      if (!images.length && own) fallbacks.push(own);
-      if (!fallbacks.length) fallbacks.push({ id: `template-${pat.ref.id}`, name: pat.ref.name, img: pat.ref.img, own: true });
-      for (const kind of BG_KINDS) {
-        if (kind.id === 'dreamy' && !pat.ref) continue;
-        for (const mood of BG_MOODS) fallbacks.push(genBackground(pat, kind, mood, W, H));
-      }
-      const raw = pat.ref.family.variations[0];
-      const spec = photoOnly(raw);
-      for (const im of fallbacks) out.push({ kind: 'pattern', pat, spec, idx: 0, im });
     }
     return out;
   }
@@ -5658,61 +6780,87 @@
 
   function makeJob(src, v, text) {
     const job = makeJobRaw(src, v, text, '', null); // renderers draw no header of their own…
+    const outputSize = $('#sizeSelect').value;
     const brand = $('#brandText').value, logo = state.logo || state.defaultLogo;
     const run = job.run;
     const ref = (src.pat && src.pat.ref) || src.tpl || null; // the reference this idea follows
     const fold = !!(ref && ref.img) && !(src.im && src.im.own); // the reference's own page already has its folds
     job.run = async () => withHeader(await run(), logo, brand, ref, fold); // …the same fixed header (and the reference's folded-page look) on every idea
+    // WOT ("without text"): the same background, no whisper, header or logo (folds kept)
+    job.runBare = async (edits = null) => {
+      const raw = makeJobRaw(src, v, text, '', null, edits, outputSize, true);
+      const blob = src.kind === 'pattern' && src.spec ? await raw.run() : await withoutText(raw.run); // other designs: drawn with no lettering
+      return fold ? withHeader(blob, logo, brand, ref, fold, null, true) : blob;
+    };
+    if (src.kind === 'pattern') {
+      job.renderWithEdits = async (edits) => {
+        const editedText = edits?.quote?.text ?? text;
+        const editedBrand = edits?.header?.text ?? brand;
+        const edited = makeJobRaw(src, v, editedText, '', null, edits, outputSize);
+        return withHeader(await edited.run(), logo, editedBrand, ref, fold, edits);
+      };
+      job.editDefaults = { ...(job.editDefaults || {}), headerText: brand };
+    }
     return job;
   }
-  function makeJobRaw(src, v, text, brand, logo) {
+  function makeJobRaw(src, v, text, brand, logo, edits = null, outputSize = null, bare = false) {
     const base = slug(text.split(/\s+/).slice(0, 5).join(' '));
     const tag = `${v.a}${v.c}${v.f}`;
+    const sizeValue = outputSize || $('#sizeSelect').value;
     if (src.kind === 'pattern' && src.style && src.style.series) {
       const pf = seriesFont(src.style.fonts[v.f % src.style.fonts.length]);
-      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const [W, H] = sizeValue.split('x').map(Number);
       return {
         src, text, font: { weight: pf.light, family: pf.family },
-        run: () => renderSeries({ T: src.style, im: src.im, v, text, W, H }),
+        editDefaults: { align: 'center', color: '#ffffff' },
+        run: () => renderSeries({ T: src.style, im: src.im, v, text, W, H, edits }),
         name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
         label: { layout: src.style.name, style: src.im.name },
       };
     }
     if (src.kind === 'pattern' && src.style) {
       const pf = STYLE_FONTS[src.style.font];
-      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const [W, H] = sizeValue.split('x').map(Number);
       return {
         src, text, font: { weight: pf.light, family: pf.family },
-        run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand, place: src.place }),
+        editDefaults: { align: src.style.align || 'left', color: '#ffffff' },
+        run: () => renderStyled({ style: src.style, pat: src.pat, im: src.im, v, text, W, H, logo, brand, place: src.place, edits }),
         name: `${base}_${src.style.id}_${tag}_${slug(src.im.name)}`,
         label: { layout: src.style.name, style: `${src.im.name}${src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
       };
     }
     if (src.kind === 'pattern' && src.spec) {
-      const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const [W, H] = sizeValue.split('x').map(Number);
       const st = src.spec.whisper.style;
-      const variantSpec = recolorReferenceSpec(src.spec, v.c);
+      const paletteIndex = v.c === 0
+        ? 0 // each design first in its own colourway, as the AI designed it
+        : 1 + ((src.idx + v.c - 1) % (MONTHLY_PALETTES.length - 1));
+      const masterHasShapes = (src.pat.ref.family.variations[0]?.shapes || []).length > 0;
+      const variantSpec = v.tint && v.tint.blur ? blurSpec(src.spec, v.tint) : v.tint && v.tint.film ? filmSpec(src.spec, v.tint) : v.tint && v.tint.shadow ? shadowSpec(src.spec, v.tint) : v.tint ? { ...src.spec, _surface: true, _tint: v.tint } : { ...(v.month ? (v.cw >= 0 ? applyColourway(src.spec, v.cw) : monthShadeSpec(src.spec, v.c)) : monthlyPaletteSpec(src.spec, paletteIndex, v.c, masterHasShapes)), _surface: src.idx === 0 && !(v.cw >= 0) }; // a month: the design's own colours, then shades of them; only the template itself keeps the reference's real surface
       return {
         src, text, font: { weight: st.font_weight, family: st.font_family },
-        run: () => renderSpec({ spec: variantSpec, tpl: src.pat.ref, im: src.im, v, text, W, H, logo, brand }),
-        name: `${base}_${slug(src.spec.name || src.pat.name)}_${tag}${src.im.none ? '' : `_${slug(src.im.name)}`}`,
-        label: { layout: `${src.spec.name || 'AI design'}${src.idx === 0 ? ' · your template' : ''}`, style: src.im.none ? `${st.font_family} · ${src.spec.background ? src.spec.background.type : ''}` : `${src.im.name}${src.im.credit ? ` · photo: ${src.im.credit}` : ''} · ${st.font_family}` },
+        editDefaults: { align: variantSpec.whisper.align, color: variantSpec.whisper.style.color },
+        run: () => renderSpec({ spec: variantSpec, tpl: src.pat.ref, im: src.im, v, text, W, H, logo, brand, edits, bare }),
+        name: `${base}_${slug(variantSpec.name || src.pat.name)}_${tag}${src.im.none ? '' : `_${slug(src.im.name)}`}`,
+        label: { layout: `${variantSpec.name || 'AI design'}${src.idx === 0 ? ' · your template' : ''}`, style: src.im.none ? `${st.font_family} · ${variantSpec.background ? variantSpec.background.type : ''}` : `${src.im.name}${src.im.credit ? ` · photo: ${src.im.credit}` : ''} · ${st.font_family}` },
       };
     }
     if (src.kind === 'pattern') {
       const pf = PATTERN_FONTS[v.f % PATTERN_FONTS.length];
-      let [W, H] = $('#sizeSelect').value.split('x').map(Number);
+      const defaultAlign = typeof v.align === 'string' ? v.align : v.a % 2 ? (src.pat.align === 'center' ? 'left' : 'justify') : src.pat.align;
+      let [W, H] = sizeValue.split('x').map(Number);
       if (src.im.own) { W = 1080; H = Math.round(1080 * src.pat.aspect); } // keeps the reference's own layout
       return {
         src, text, font: { weight: pf.light, family: pf.family },
-        run: () => renderPattern({ pat: src.pat, im: src.im, theme: src.theme, v, text, W, H, logo, brand }),
+        editDefaults: { align: defaultAlign || 'left', color: '#ffffff' },
+        run: () => renderPattern({ pat: src.pat, im: src.im, theme: src.theme, v, text, W, H, logo, brand, edits }),
         name: `${base}_${slug(src.pat.name)}_${tag}_${slug(src.im.name)}`,
         label: { layout: `${src.pat.name} pattern`, style: `${src.im.name} · ${pf.family}${src.theme || src.im.own || src.im.gen ? '' : ` · ${PATTERN_TONES[v.c % PATTERN_TONES.length].id}`}` },
       };
     }
     if (src.kind === 'text') {
       const style = src.tpl ? tplView(src.tpl, v).style : src.theme ? themeTextStyle(src.theme, v) : layoutStyle(src.im, v);
-      const [W, H] = src.tpl ? Object.values(templateSize(src.tpl)) : $('#sizeSelect').value.split('x').map(Number);
+      const [W, H] = src.tpl ? Object.values(templateSize(src.tpl)) : sizeValue.split('x').map(Number);
       return {
         src, text, font: style,
         run: () => renderTextLayout({ tl: src.tl, tpl: src.tpl, im: src.im, style, text, brand, logo, W, H }),
@@ -5730,7 +6878,7 @@
         label: { layout: src.tpl.name, style: style.name },
       };
     }
-    const [W, H] = $('#sizeSelect').value.split('x').map(Number);
+    const [W, H] = sizeValue.split('x').map(Number);
     const style = src.theme ? themeStyle(src.theme, v) : layoutStyle(src.im, v);
     return {
       src, text, font: style,
@@ -5746,7 +6894,7 @@
       dims = [emphasisOptions(parseWhisper(text)).length, src.style.series ? 2 : src.im.gen ? 1 : PATTERN_TONES.length, src.style.series ? src.style.fonts.length : 1];
       id = srcId(src);
     } else if (src.kind === 'pattern') {
-      dims = [emphasisOptions(parseWhisper(text)).length * 2, src.spec ? 5 : (src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length), src.spec ? 1 : PATTERN_FONTS.length];
+      dims = [emphasisOptions(parseWhisper(text)).length * 2, src.spec ? MONTHLY_VARIATION_COUNT : (src.theme || src.im.own || src.im.gen ? 1 : PATTERN_TONES.length), src.spec ? 1 : PATTERN_FONTS.length];
       id = srcId(src);
     } else if (src.kind === 'text') {
       const p = src.tpl ? src.tpl.palette : src.theme ? { colors: [0, 1], fonts: src.theme.fonts } : photoPalette(src.im);
@@ -5762,7 +6910,8 @@
       id = src.layout.id + (src.theme ? `@${src.theme.id}` : '');
     }
     const order = variantOrder(dims, id + (src.im ? src.im.id : ''));
-    const k = order.length ? offset % order.length : 0; // different ideas start from different looks
+    const hasSourceIdea = src.spec && [...state.used].some((usedKey) => usedKey.startsWith(`${sourceKey(src, text)}|`));
+    const k = src.spec && !hasSourceIdea ? 0 : order.length ? offset % order.length : 0; // each AI design starts in its assigned colorway; later clicks cycle palettes
     for (const [a, c, f] of [...order.slice(k), ...order.slice(0, k)]) {
       let arrKey = a, imKey = '-';
       if (src.kind === 'text') { /* no photo */ } else if (src.kind === 'layout' || src.kind === 'pattern') imKey = src.im.id;
@@ -5794,7 +6943,7 @@
   async function runJob(job) {
     await document.fonts.load(`${job.font.weight} 40px "${job.font.family}"`);
     const blob = await job.run();
-    return { id: ++state.seq, blob, url: URL.createObjectURL(blob), status: 'pending', name: job.name, label: job.label, src: job.src, text: job.text };
+    return { id: ++state.seq, blob, url: URL.createObjectURL(blob), status: 'pending', name: job.name, label: job.label, src: job.src, text: job.text, runBare: job.runBare || null, renderWithEdits: job.renderWithEdits || null, editDefaults: job.editDefaults || null, editValues: null };
   }
 
   // ---------------------------------------------------------------------------
@@ -5803,13 +6952,43 @@
   let busyGen = false;
   // First click: the 10 best layouts per photo. "More ideas": the next best
   // layouts not shown yet; once all are shown, fresh variations of the best ones.
-  async function start() {
-    if (busyGen) return;
+  // Steps every generation needs first: Drive links typed but not added yet, references the AI
+  // is still reading, and a changed visual direction. Returns false when it cannot go on.
+  async function prepareInputs() {
     if ($('#driveLinks').value.trim()) { // links typed but not added yet → add them first
       const before = $('#driveLinks').value;
       await addDrive();
-      if ($('#driveLinks').value.trim() === before.trim() && !state.images.some((i) => !i.loading)) return; // nothing could be added; the error is shown
+      if ($('#driveLinks').value.trim() === before.trim() && !state.images.some((i) => !i.loading)) return false; // nothing could be added; the error is shown
     }
+    const reading = state.templates.filter((t) => t.on && t.aiState === 'reading');
+    if (reading.length) {
+      busyGen = true; $('#startBtn').disabled = true;
+      setStatus('AI is reading the reference design…');
+      await Promise.all(reading.map((t) => t.specPromise));
+      busyGen = false; $('#startBtn').disabled = false;
+    }
+
+    const designPrompt = $('#designPrompt').value.trim().slice(0, 2000);
+    const staleRefs = state.templates.filter((t) => t.on && isPatternRef(t) && t.promptUsed !== designPrompt);
+    if (staleRefs.length) {
+      busyGen = true; $('#startBtn').disabled = true; $('#moreIdeas').disabled = true;
+      setStatus('Applying your visual direction to the selected references…');
+      await Promise.all(staleRefs.map((t) => startStyleAnalysis(t, designPrompt)));
+      busyGen = false; $('#startBtn').disabled = false; $('#moreIdeas').disabled = false;
+      if (staleRefs.some((t) => t.family && t.promptUsed !== designPrompt)) { setStatus('The new visual direction could not be applied. Please try again or clear the direction prompt.', true); return false; }
+      const staleSet = new Set(staleRefs);
+      for (const r of state.results) if (r.status !== 'approved' && staleSet.has(r.src?.pat?.ref)) URL.revokeObjectURL(r.url);
+      state.results = state.results.filter((r) => r.status === 'approved' || !staleSet.has(r.src?.pat?.ref));
+      state.shown.clear(); state.used.clear(); state.varCursor.clear();
+      state.usedBg.clear();
+      renderResults();
+    }
+    return true;
+  }
+
+  async function start() {
+    if (busyGen) return;
+    if (!(await prepareInputs())) return;
     const text = $('#whisper').value.trim();
     if (!text) return setStatus('Please write the whisper first.', true);
     let folderNotes = [];
@@ -5819,13 +6998,6 @@
       busyGen = false; $('#startBtn').disabled = false;
     }
     const images = state.images.filter((i) => !i.loading && !i.off);
-    const reading = state.templates.filter((t) => t.on && t.aiState === 'reading');
-    if (reading.length) {
-      busyGen = true; $('#startBtn').disabled = true;
-      setStatus('AI is reading the reference design…');
-      await Promise.all(reading.map((t) => t.specPromise));
-      busyGen = false; $('#startBtn').disabled = false;
-    }
 
     // Find Pujya Gurudevshri in every photo so the whisper never covers his face or body.
     if (images.some((im) => im.peopleText !== text)) {
@@ -5839,7 +7011,7 @@
     if (!state.usedBg.has(text)) state.usedBg.set(text, new Set());
     const usedBg = state.usedBg.get(text);
     const onlyDrive = driveOnly(images);
-    const onePhoto = (s) => !onlyDrive && s.kind === 'pattern' && ((s.spec && !s.im.gen) || (s.style && s.im.nature));
+    const onePhoto = (s) => !onlyDrive && s.kind === 'pattern' && ((s.spec && s.spec.uses_photo && !s.im.none && !s.im.gen) || (s.style && s.im.nature));
     const fresh = (s) => !onePhoto(s) || !usedBg.has(s.im.id);
     // Each realistic photo is used once per whisper: when they run out, find new ones.
     for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done')) {
@@ -5864,6 +7036,7 @@
     const groups = rankSources(currentSources(images), text);
     const firstBatch = !groups.some((g) => g.ranked.some((s) => state.shown.has(sourceKey(s, text))));
     const jobs = [];
+    const jobsByGroup = new Map();
     let mode = 'new';
     // One background per idea in a batch: the same photo (or the same painted scene in another
     // colour mood, or another look of the same photo) is never shown twice in one generation.
@@ -5889,7 +7062,7 @@
       for (const s of take) {
         const job = nextIdea(s, text, isPat(g) ? state.ideaSeq++ : 0);
         state.shown.add(sourceKey(s, text));
-        if (job) { jobs.push(job); got++; }
+        if (job) { jobs.push(job); got++; jobsByGroup.set(g.key, (jobsByGroup.get(g.key) || 0) + 1); }
       }
       const again = take.filter((s) => !onePhoto(s)); // never the same background photo twice
       if (isPat(g) && again.length) { // only a few photos: more looks of the best ones
@@ -5897,22 +7070,27 @@
           const src = again[i % again.length];
           if (!bgFree(src)) continue; // never the same background twice in one batch
           const job = nextIdea(src, text, state.ideaSeq++);
-          if (job) { jobs.push(job); got++; takeBg(src); }
+          if (job) { jobs.push(job); got++; jobsByGroup.set(g.key, (jobsByGroup.get(g.key) || 0) + 1); takeBg(src); }
         }
       }
     }
-    if (!jobs.length) { // every layout shown already → variations, 10 at a time, best layouts first
-      mode = 'variations';
+    if (jobs.length < BATCH) { // top up sparse batches with new palettes/layouts instead of stopping at the photo count
+      if (!jobs.length) mode = 'variations';
       for (const g of groups) {
-        const ck = `${text}|${g.key}`, list = g.ranked.filter((s) => !onePhoto(s));
+        const ck = `${text}|${g.key}`, list = g.ranked;
         if (!list.length) continue;
-        let cur = state.varCursor.get(ck) || 0, got = 0, tries = 0;
-        while (got < share(g) && tries < list.length) {
+        let cur = state.varCursor.get(ck) || 0, got = jobsByGroup.get(g.key) || 0, stalled = 0;
+        while (got < share(g) && jobs.length < BATCH && stalled < list.length) {
           const src = list[cur % list.length];
-          cur++; tries++;
-          if (!bgFree(src)) continue; // one background per idea in this batch
+          cur++;
           const job = nextIdea(src, text, state.ideaSeq++);
-          if (job) { jobs.push(job); got++; takeBg(src); }
+          if (job) {
+            jobs.push(job); got++;
+            jobsByGroup.set(g.key, got);
+            state.shown.add(sourceKey(src, text));
+            if (onePhoto(src)) usedBg.add(src.im.id);
+            stalled = 0;
+          } else stalled++;
         }
         state.varCursor.set(ck, cur);
       }
@@ -5961,8 +7139,325 @@
   $('#startBtn').onclick = start;
   $('#moreIdeas').onclick = start;
 
+  // ---------------------------------------------------------------------------
+  // Whole month: one image per whisper in the sheet. Every day follows the reference's own
+  // design (its template layout, not the sister designs) on a background no other day uses —
+  // a different photo while there are enough, then other looks of them / painted scenes.
+  // A reference that is not a photo design gets a different colourway each day instead.
+  // ---------------------------------------------------------------------------
+  // Past months: a Drive folder of published posts ("2026.04.01 <whisper>.png" and "2026.04.01 WOT <whisper>.png",
+  // WOT = the background without text). A new month never uses one of those backgrounds again.
+  // Each post is read once (a small "detail print", kept in this browser), then only new posts are read.
+  // A photo counts as used when some crop of it matches a past background: the same details
+  // (the image minus its soft gradients — so plain skies don't all match) and similar colours.
+  // Tested on the archive: a past photo re-cropped and re-graded (wider or closer) is found; ~5% of
+  // new photos are wrongly skipped (harmless: another one is used).
+  const PRINT_N = 24, MATCH_CORR = .75, MATCH_COLOUR = 40;
+  const ARCHIVE_CACHE = 'sw-archive-prints-v3', USED_KEY = 'sw-used-backgrounds';
+  const archive = { fid: null, prints: [], count: 0 };
+  const printCv = document.createElement('canvas'); printCv.width = printCv.height = PRINT_N;
+  const printX = printCv.getContext('2d', { willReadFrequently: true });
+  const colCv = document.createElement('canvas'); colCv.width = colCv.height = 4;
+  const colX = colCv.getContext('2d', { willReadFrequently: true });
+  const GAUSS = (() => { const k = []; for (let i = -9; i <= 9; i++) k.push(Math.exp(-i * i / 18)); const t = k.reduce((a, b) => a + b, 0); return k.map((v) => v / t); })();
+  // Detail print of a square region of an image: { d: unit vector (24×24 high-pass grey), c: 4×4 RGB }.
+  function detailPrint(img, sx, sy, ss) {
+    printX.imageSmoothingQuality = 'high';
+    printX.drawImage(img, sx, sy, ss, ss, 0, 0, PRINT_N, PRINT_N);
+    const px = printX.getImageData(0, 0, PRINT_N, PRINT_N).data, n = PRINT_N, g = new Float32Array(n * n);
+    for (let i = 0; i < n * n; i++) g[i] = px[i * 4] * .299 + px[i * 4 + 1] * .587 + px[i * 4 + 2] * .114;
+    const blur = (src, dx, dy) => { const out = new Float32Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let v = 0; for (let k = -9; k <= 9; k++) { const xx = Math.min(n - 1, Math.max(0, x + k * dx)), yy = Math.min(n - 1, Math.max(0, y + k * dy)); v += src[yy * n + xx] * GAUSS[k + 9]; } out[y * n + x] = v; } return out; };
+    const bl = blur(blur(g, 1, 0), 0, 1), d = new Float32Array(n * n);
+    let mean = 0; for (let i = 0; i < n * n; i++) { d[i] = g[i] - bl[i]; mean += d[i]; } mean /= n * n;
+    let norm = 0; for (let i = 0; i < n * n; i++) { d[i] -= mean; norm += d[i] * d[i]; }
+    norm = Math.sqrt(norm) || 1; for (let i = 0; i < n * n; i++) d[i] /= norm;
+    colX.drawImage(img, sx, sy, ss, ss, 0, 0, 4, 4);
+    const cp = colX.getImageData(0, 0, 4, 4).data, c = new Uint8Array(48);
+    for (let i = 0; i < 16; i++) { c[i * 3] = cp[i * 4]; c[i * 3 + 1] = cp[i * 4 + 1]; c[i * 3 + 2] = cp[i * 4 + 2]; }
+    return { d, c };
+  }
+  const packPrint = (p) => btoa(String.fromCharCode(...Array.from(p.d, (v) => Math.max(-127, Math.min(127, Math.round(v * 127 * 4))) & 255), ...p.c));
+  const unpackPrint = (s) => {
+    const b = Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0)), n = PRINT_N * PRINT_N, d = new Float32Array(n);
+    let norm = 0; for (let i = 0; i < n; i++) { d[i] = (b[i] > 127 ? b[i] - 256 : b[i]); norm += d[i] * d[i]; }
+    norm = Math.sqrt(norm) || 1; for (let i = 0; i < n; i++) d[i] /= norm;
+    return { d, c: b.slice(n, n + 48) };
+  };
+  async function loadArchive() {
+    const link = ($('#archiveLink').value || '').trim();
+    localStorage.setItem('sw-archive-link', link);
+    const fid = (link.match(/\/folders\/([\w-]{10,})/) || link.match(/[?&]id=([\w-]{10,})/) || [])[1];
+    if (!fid) { Object.assign(archive, { fid: null, prints: [], count: 0 }); return null; }
+    setStatus('Reading the past months folder…');
+    const res = await fetch(`/api/drive-folder?id=${encodeURIComponent(fid)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not read the past months folder.');
+    const files = data.files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name || ''));
+    // one background per day: its WOT file, or the post itself when there is no WOT
+    const byDay = new Map(), loose = [];
+    for (const f of files) {
+      const day = (f.name.match(/^(\d{4}[.\-_]\d{2}[.\-_]\d{2})/) || [])[1];
+      if (!day) { loose.push(f); continue; }
+      if (!byDay.has(day) || /\bWOT\b/.test(f.name)) byDay.set(day, f);
+    }
+    const todo = [...byDay.values(), ...loose];
+    let cache = {};
+    try { cache = JSON.parse(localStorage.getItem(ARCHIVE_CACHE) || '{}'); } catch { /* start again */ }
+    const fresh = todo.filter((f) => !cache[f.id]);
+    let done = 0;
+    await pool(fresh, 8, async (f) => {
+      try {
+        const img = await loadImage(`/api/drive?id=${encodeURIComponent(f.id)}&sz=200`);
+        const w = img.naturalWidth, h = img.naturalHeight; // the post and two closer centre crops of it
+        cache[f.id] = [1, .85, .7].map((k) => { const s = Math.min(w, h) * k; return packPrint(detailPrint(img, (w - s) / 2, (h - s) / 2, s)); });
+      } catch { /* not shared / not an image */ }
+      setStatus(`Reading past months' backgrounds ${++done} / ${fresh.length} (only the first time)…`);
+    });
+    try { localStorage.setItem(ARCHIVE_CACHE, JSON.stringify(cache)); } catch { /* storage full: read again next time */ }
+    Object.assign(archive, { fid, prints: todo.filter((f) => Array.isArray(cache[f.id])).flatMap((f) => cache[f.id].map(unpackPrint)), count: todo.length });
+    for (const im of [...state.images, ...state.templates.flatMap((t) => t.stock || []), ...state.nature.stock]) im._usedBefore = null; // check again
+    return archive;
+  }
+  // Does any square crop of this picture (6 sizes × 7×7 positions) match a past background?
+  function matchesArchive(img) {
+    const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height, k = Math.min(1, 320 / Math.max(W0, H0));
+    const small = document.createElement('canvas'); small.width = Math.max(1, Math.round(W0 * k)); small.height = Math.max(1, Math.round(H0 * k));
+    const sx = small.getContext('2d'); sx.imageSmoothingQuality = 'high'; sx.drawImage(img, 0, 0, small.width, small.height);
+    const w = small.width, h = small.height, s0 = Math.min(w, h), n = PRINT_N * PRINT_N;
+    for (const sc of [1, .9, .8, .7, .6, .5]) {
+      const s = s0 * sc;
+      for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+        const p = detailPrint(small, (w - s) * i / 6, (h - s) * j / 6, s);
+        for (const a of archive.prints) {
+          let cd = 0; for (let q = 0; q < 48; q++) cd += Math.abs(p.c[q] - a.c[q]);
+          if (cd / 48 > MATCH_COLOUR) continue;
+          let corr = 0; for (let q = 0; q < n; q++) corr += p.d[q] * a.d[q];
+          if (corr >= MATCH_CORR) return true;
+        }
+      }
+    }
+    return false;
+  }
+  // Backgrounds used in months you downloaded (exact: the free photo's id or the Drive file id).
+  const bgId = (im) => (im && im.stock ? im.id : im && im.driveId ? `drive-${im.driveId}` : null);
+  const usedIds = () => { try { return JSON.parse(localStorage.getItem(USED_KEY) || '{}'); } catch { return {}; } };
+  function rememberUsed(results) {
+    const used = usedIds(), when = new Date().toISOString().slice(0, 10);
+    for (const r of results) { const im = r.src && r.src.im, id = bgId(im && im.photoLook ? im.src : im); if (id) used[id] = when; }
+    try { localStorage.setItem(USED_KEY, JSON.stringify(used)); } catch { /* full */ }
+  }
+  // Was this background (a photo, or a look of one) used in a past month?
+  function usedBefore(im) {
+    if (!im) return false;
+    const src = im.photoLook ? im.src : im;
+    if (!src || src.none || (src.gen && !src.photoLook) || !src.img) return false; // painted / non-photo designs are new each time
+    if (src._usedBefore == null) {
+      const id = bgId(src);
+      src._usedBefore = !!(id && usedIds()[id]) || (archive.prints.length > 0 && matchesArchive(src.img));
+    }
+    return src._usedBefore;
+  }
+  { const saved = localStorage.getItem('sw-archive-link'); if (saved != null) $('#archiveLink').value = saved; }
+
+  const monthBg = (s) => { // [which photo / scene, which exact background]
+    const im = s.im;
+    if (!im) return [`tpl:${s.tpl ? s.tpl.id : '-'}`, `tpl:${s.tpl ? s.tpl.id : '-'}`];
+    if (im.none) return [null, null]; // non-photo design: its colourway changes instead
+    if (im.photoLook) return [`img:${im.src.id}`, im.id];
+    if (im.gen) return [`scene:${im.kind}`, im.id];
+    return [`img:${im.id}`, im.id];
+  };
+  function monthJob(src, text, turn, cw = -1, tint = null) {
+    if (src.kind !== 'pattern') return nextIdea(src, text, turn);
+    const v = { a: 0, c: 0, f: 0, month: !!src.spec, cw, tint }; // each design in its own fonts and emphasis
+    if (src.spec && !tint) v.c = turn; // photo designs: the design's n-th use this month, a new shade of it
+    state.used.add([text, src.kind, srcId(src), src.im.id, v.a, v.c, v.f, cw, tint].join('|'));
+    return makeJob(src, v, text);
+  }
+  // Draw day n (0-based) of the month; skips backgrounds other days use. Returns the result or null.
+  async function drawDay(day, n, ctx, exclude = null) {
+    const groups = rankSources(currentSources(ctx.images), day.text);
+    const pats = groups.filter((g) => g.key.startsWith('pattern'));
+    const cands = (pats.length ? pats[n % pats.length].ranked : groups.flatMap((g) => g.ranked)).filter((s) => s !== exclude);
+    // Which of the reference's designs this day uses: "mix" — the series' designs in turn (day 1 the
+    // template itself, day 2 the next design, …); "same" — always the reference's own layout.
+    const designs = [...new Set(cands.filter((s) => s.spec).map((s) => s.idx))].sort((a, b) => a - b);
+    const mode = $('#monthMode').value;
+    const want = !designs.length ? null : mode !== 'mix' ? 0 : designs[n % designs.length];
+    const own = want == null ? cands : cands.filter((s) => !s.spec || s.idx === want);
+    let list = own.length ? own : cands;
+    const fresh = list.filter((s) => !(s.im && s.im.own)); // not the reference's own photo (its old quote may show through)
+    if (fresh.length) list = fresh;
+    const uses = (m, k) => m.get(k) || 0;
+    const exBg = exclude ? monthBg(exclude)[1] : null;
+    const past = list.filter((s) => usedBefore(s.im));
+    if (past.length < list.length) list = list.filter((s) => !past.includes(s)); // never a background from a past month
+    const order = [
+      ...list.filter((s) => { const [c] = monthBg(s); return !c || !ctx.coarse.has(c); }), // (a non-photo design: its next colourway)
+      ...list.filter((s) => { const [c, f] = monthBg(s); return c && ctx.coarse.has(c) && !ctx.fine.has(f); }),
+      ...list.filter((s) => { const [c, f] = monthBg(s); return c && ctx.fine.has(f) && f !== exBg; }).sort((a, b) => uses(ctx.fine, monthBg(a)[1]) - uses(ctx.fine, monthBg(b)[1])),
+    ];
+    for (const s of order.slice(0, 4)) { // a background that fails to draw: the next one
+      const [c, f] = monthBg(s), turn = s.spec || !c ? uses(ctx.concept, srcId(s)) : 0; // how often this design was used this month
+      // Colour-field designs: never the same colour family as the last 5 days. The design's own colours
+      // when they are fresh (the template's on day 1), otherwise the least-used colourway that is.
+      let cw = -1, fam = null, tint = null;
+      if (mode === 'film' && s.spec && s.idx === 0 && s.spec.uses_photo) tint = { film: true, look: n }; // a new nature photo each day, the January look
+      else if (mode === 'card' && s.spec && s.idx === 0) { // a Notes card on a new gradient each day
+        const plan = ctx.cardPlan = ctx.cardPlan || planCards((ctx.days || 31) + 8, ctx.seed || '');
+        if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { ...plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; }
+        else tint = plan[n];
+      } else if (mode === 'blur' && s.spec && s.idx === 0) { // a new soft colour blur each day
+        const tp = ctx.blurPlans = ctx.blurPlans || new Map();
+        if (!tp.has(s.pat.ref)) tp.set(s.pat.ref, planBlurs(s.pat.ref, (ctx.days || 31) + 8, ctx.seed || ''));
+        const plan = tp.get(s.pat.ref);
+        if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { ...plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; }
+        else tint = plan[n];
+      } else if (mode === 'shadow' && s.spec && s.idx === 0) { // a new wall, light and shadow each day
+        const tp = ctx.shadowPlans = ctx.shadowPlans || new Map();
+        if (!tp.has(s.pat.ref)) tp.set(s.pat.ref, planShadows(s.pat.ref, (ctx.days || 31) + 8, ctx.seed || ''));
+        const plan = tp.get(s.pat.ref);
+        if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { ...plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; }
+        else tint = plan[n];
+      } else if (mode === 'tint' && s.spec && !s.spec.uses_photo && s.idx === 0) { // the reference itself, a new colour and look each day
+        const tp = ctx.tintPlans = ctx.tintPlans || new Map();
+        if (!tp.has(s.pat.ref)) tp.set(s.pat.ref, planTints(s.pat.ref, ctx.days || 31, ctx.seed || ''));
+        const plan = tp.get(s.pat.ref);
+        if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { hex: plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; } // "try another": a spare colour
+        else tint = n === 0 ? null : { hex: plan[n], look: n };
+      }
+      else if (s.spec && !s.spec.uses_photo) {
+        const recent = (ctx.fams || []).slice(-5), own = colourFamily(s.spec), seen = (f) => recent.some((r) => sameFamily(r, f));
+        ctx.cwUses = ctx.cwUses || new Map();
+        if (n === 0 && s.idx === 0 || !seen(own) && turn === 0) fam = own;
+        else {
+          const fresh = COLOURWAYS.map((x, k) => k).filter((k) => !seen(colourFamily({ background: { colors: COLOURWAYS[k].colors } })));
+          const pickFrom = fresh.length ? fresh : COLOURWAYS.map((x, k) => k);
+          cw = pickFrom.reduce((a, k) => (uses(ctx.cwUses, k) < uses(ctx.cwUses, a) ? k : a), pickFrom[(n * 5) % pickFrom.length]);
+          fam = colourFamily({ background: { colors: COLOURWAYS[cw].colors } });
+        }
+      }
+      const job = monthJob(s, day.text, turn, cw, tint);
+      if (!job) continue;
+      let r;
+      try { r = await runJob(job); } catch (e) { console.error(`Day ${n + 1} failed:`, e); continue; }
+      if (c && (!tint || tint.film)) { if (ctx.coarse.has(c)) ctx.reused++; ctx.coarse.set(c, uses(ctx.coarse, c) + 1); ctx.fine.set(f, uses(ctx.fine, f) + 1); }
+      if (s.spec || !c) ctx.concept.set(srcId(s), turn + 1);
+      if (fam) { // remember the colour family the day really shows
+        (ctx.fams = ctx.fams || []).push(await imageFamily(r.blob).catch(() => fam));
+        if (cw >= 0) ctx.cwUses.set(cw, uses(ctx.cwUses, cw) + 1);
+      }
+      state.shown.add(sourceKey(s, day.text));
+      r.day = n + 1; r.date = day.date || '';
+      r.name = `day-${String(n + 1).padStart(2, '0')}_${r.name}`;
+      r.label = { layout: `Day ${n + 1}${day.date ? ` · ${day.date}` : ''}`, style: `${r.label.layout} · ${r.label.style}` };
+      return r;
+    }
+    return null;
+  }
+
+  async function generateMonth() {
+    if (busyGen) return;
+    const days = state.month.slice();
+    if (!days.length) return setStatus('Upload the month\'s sheet or load a Google Sheet first.', true);
+    const old = state.results.filter((r) => r.day);
+    if (old.length && !confirm(`Replace the ${old.length} images from the last whole-month run with the new sheet's ${days.length} days?`)) return;
+    const lock = (on) => { busyGen = on; for (const id of ['#startBtn', '#moreIdeas', '#generateMonthBtn']) $(id).disabled = on; };
+    lock(true);
+    try {
+      if (!(await prepareInputs())) return;
+      lock(true); // prepareInputs frees the buttons when it is done
+      if (!state.templates.some((t) => t.on)) setStatus('No reference template added — using the built-in designs. Add a reference to give the whole month its look.');
+      for (const r of old) URL.revokeObjectURL(r.url);
+      state.results = state.results.filter((r) => !r.day);
+      renderResults(); renderApproved();
+
+      // A month needs more designs than one set of 8: ask the AI for 8 more, all new (once per reference).
+      const want = Math.min(days.length, 16);
+      if ($('#monthMode').value === 'mix') {
+        for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done' && !t.familyMore && t.family.variations.length < want)) {
+          setStatus(`AI is designing ${want - t.family.variations.length} more new designs in the style of "${t.name}" for the month (about 1–3 minutes)…`);
+          try {
+            const more = fullBleedPhotos({ variations: [t.family.variations[0], ...(await analyzeStyle(t, t.promptUsed || '', t.family.variations.map((v) => `${v.name}: ${v.summary}`))).variations] });
+            more.variations.shift(); // (the template only set the blur limit)
+            t.family.variations.push(...more.variations.map((v) => ({ ...v, name: t.family.variations.some((x) => x.name === v.name) ? `${v.name} II` : v.name })));
+            t.familyMore = true;
+          } catch (e) { setStatus(`Could not get more designs (${e.message}) — using the ${t.family.variations.length} designs there are.`, true); }
+        }
+      }
+      try { await loadArchive(); } catch (e) { setStatus(`Could not read the past months folder (${e.message}) — going on without it.`, true); }
+      const N = days.length;
+      const monthText = days.map((d) => d.text).join('\n').slice(0, 1500); // the month's mood: photos are picked once for all days
+      for (const f of state.folders) await syncFolder(f, monthText, { days: N });
+      const images = state.images.filter((i) => !i.loading && !i.off);
+      const unread = images.filter((im) => !im.peopleText); // where Pujya Gurudevshri is: once per photo, not once per day
+      if (unread.length) {
+        const err = await analyzePeople(unread, monthText, (k, t) => setStatus(`AI is finding Pujya Gurudevshri in the photos ${k} / ${t}…`));
+        if (err) setStatus(`AI could not check the photos (${err}) — using the built-in check instead.`, true);
+      }
+      // Enough different backgrounds for every day.
+      if (!driveOnly(images) && !['tint', 'shadow', 'card', 'blur'].includes($('#monthMode').value)) {
+        const mix = $('#monthMode').value === 'mix';
+        for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done' && (mix ? t.family.variations.some((x) => x.uses_photo) : t.family.variations[0]?.uses_photo))) {
+          // photos needed: one per day that uses a photo design
+          const vars = t.family.variations, need = mix ? Math.ceil(N * vars.filter((x) => x.uses_photo).length / vars.length) : N;
+          // the template's own scenes first, then calm scenes that suit the month's whispers
+          const scenes = $('#monthMode').value === 'film' ? filmScenes(monthText)
+            : $('#monthMode').value === 'same' ? [...new Set([...(t.family.scenes || []).map((x) => x.query), ...scenesFor(monthText), ...filmScenes(monthText).slice(0, 4), ...CINEMA_SCENES])]
+            : [...new Set([...(t.family.scenes || []).map((x) => x.query), ...scenesFor(monthText)])];
+          const have = () => [...images, ...(t.stock || [])].filter((im) => !usedBefore(im)).length; // photos not used in a past month
+          for (let round = 0; round < 10 && have() < need; round++) {
+            setStatus(`Finding ${need} different photo backgrounds for the month (${have()} so far)…`);
+            const batch = Array.from({ length: Math.min(10, scenes.length) }, (_, i) => scenes[(round * 10 + i) % scenes.length]);
+            await findScenePhotos(t, true, { scenes: [...new Set(batch)] }).catch((e) => console.warn('Month backgrounds:', e));
+          }
+        }
+        if (!state.templates.some((t) => t.on)) {
+          if (state.nature.text !== monthText) state.nature = { text: monthText, stock: [], round: 0, seen: state.nature.seen, scenes: scenesFor(monthText) };
+          for (let tries = 0; tries < 5 && state.nature.stock.length < N; tries++) {
+            const before = state.nature.round;
+            await findNaturePhotos().catch(() => 0);
+            if (state.nature.round === before) break;
+          }
+        }
+      }
+
+      const ctx = state.monthCtx = { images, coarse: new Map(), fine: new Map(), concept: new Map(), reused: 0, days: N, seed: monthText };
+      const pool0 = [...images, ...state.templates.flatMap((t) => t.stock || []), ...state.nature.stock];
+      ctx.skippedPast = new Set(pool0.filter(usedBefore).map((im) => im.id)).size;
+      let at = 0, failed = 0;
+      for (const [n, day] of days.entries()) {
+        setStatus(`Whole month: drawing day ${n + 1} / ${N}…`);
+        const r = await drawDay(day, n, ctx);
+        if (!r) { failed++; continue; }
+        r.status = 'approved';
+        state.results.splice(at++, 0, r); // the month leads, in day order
+        renderResults(); renderApproved();
+        await new Promise((res) => setTimeout(res));
+      }
+      setStatus(`Whole month ready: ${at} of ${N} days, all approved — check them, then press Download ZIP.`
+        + (failed ? ` ${failed} day${failed > 1 ? 's' : ''} could not be drawn.` : '')
+        + (archive.count ? ` Checked against ${archive.count} past posts${ctx.skippedPast ? ` — ${ctx.skippedPast} backgrounds used before were left out` : ''}.` : '')
+        + (ctx.reused ? ` ${ctx.reused} day${ctx.reused > 1 ? 's' : ''} reuse a photo or scene in another look (not enough different backgrounds) — add more photos for fully different ones.` : ''), !!failed);
+    } finally { lock(false); }
+  }
+  $('#generateMonthBtn').onclick = generateMonth;
+  $('#monthMode').addEventListener('change', (e) => { e.target.dataset.touched = '1'; });
+
   async function tryAnother(r, btn) {
     if (!r.src) return;
+    if (r.day && state.monthCtx) { // a day of the month: the same design on another unused background
+      btn.disabled = true; btn.classList.add('loading');
+      const nr = await drawDay({ text: r.text, date: r.label.layout.split(' · ')[1] || '' }, r.day - 1, state.monthCtx, r.src);
+      btn.disabled = false; btn.classList.remove('loading');
+      if (!nr) return setStatus('No other background could be drawn for this day.', true);
+      const ctx = state.monthCtx, [c, f] = monthBg(r.src); // the old background is free again
+      if (c) { if (ctx.coarse.get(c) > 1) ctx.coarse.set(c, ctx.coarse.get(c) - 1); else ctx.coarse.delete(c); if (ctx.fine.get(f) > 1) ctx.fine.set(f, ctx.fine.get(f) - 1); else ctx.fine.delete(f); }
+      nr.status = r.status;
+      state.results.splice(state.results.indexOf(r), 1, nr); URL.revokeObjectURL(r.url);
+      renderResults(); renderApproved();
+      return;
+    }
     const job = nextIdea(r.src, r.text);
     if (!job) return setStatus('No more new ideas for this one.', true);
     btn.disabled = true;
@@ -5982,6 +7477,66 @@
     renderResults();
     renderApproved();
   }
+
+  let editingResult = null, resultColorChanged = false, resultAlignChanged = false;
+  const resultEditModal = $('#resultEditor');
+  const resultEditControls = {
+    quoteText: $('#editQuoteText'), quoteX: $('#editQuoteX'), quoteY: $('#editQuoteY'), quoteAlign: $('#editQuoteAlign'), quoteColor: $('#editQuoteColor'), quoteSize: $('#editQuoteSize'),
+    headerText: $('#editHeaderText'), headerX: $('#editHeaderX'), headerY: $('#editHeaderY'), logoX: $('#editLogoX'), logoY: $('#editLogoY'),
+  };
+  const resultEditPairs = [['quoteX', 'editQuoteXValue'], ['quoteY', 'editQuoteYValue'], ['quoteSize', 'editQuoteSizeValue'], ['headerX', 'editHeaderXValue'], ['headerY', 'editHeaderYValue'], ['logoX', 'editLogoXValue'], ['logoY', 'editLogoYValue']];
+  for (const [key, outputId] of resultEditPairs) resultEditControls[key].addEventListener('input', () => { $(`#${outputId}`).value = `${resultEditControls[key].value}%`; });
+  resultEditControls.quoteColor.addEventListener('input', () => { resultColorChanged = true; });
+  resultEditControls.quoteAlign.addEventListener('change', () => { resultAlignChanged = true; });
+
+  function openResultEditor(r) {
+    editingResult = r;
+    const saved = r.editValues || { quote: {}, header: {}, logo: {} };
+    const setRange = (key, value, multiplier = 100) => { resultEditControls[key].value = String(Math.round((value || 0) * multiplier)); resultEditControls[key].dispatchEvent(new Event('input')); };
+    setRange('quoteX', saved.quote.dx); setRange('quoteY', saved.quote.dy);
+    setRange('quoteSize', saved.quote.size || 1);
+    setRange('headerX', saved.header.dx); setRange('headerY', saved.header.dy);
+    setRange('logoX', saved.logo.dx); setRange('logoY', saved.logo.dy);
+    resultEditControls.quoteText.value = saved.quote.text ?? r.text;
+    resultEditControls.headerText.value = saved.header.text ?? r.editDefaults?.headerText ?? $('#brandText').value;
+    resultAlignChanged = false;
+    resultEditControls.quoteAlign.value = saved.quote.align || r.editDefaults?.align || 'left';
+    resultColorChanged = !!saved.quote.color;
+    resultEditControls.quoteColor.value = saved.quote.color || r.editDefaults?.color || '#ffffff';
+    $('#resultEditPreview').src = r.url;
+    resultEditModal.hidden = false;
+  }
+
+  $('#resultEditClose').onclick = $('#resultEditCancel').onclick = () => { resultEditModal.hidden = true; editingResult = null; };
+  resultEditModal.addEventListener('click', (e) => { if (e.target === resultEditModal) { resultEditModal.hidden = true; editingResult = null; } });
+  $('#resultEditSave').onclick = async () => {
+    const r = editingResult;
+    if (!r || !r.renderWithEdits) return;
+    const button = $('#resultEditSave'); button.disabled = true;
+    const edits = {
+      quote: {
+        text: resultEditControls.quoteText.value.trim() || editingResult.text,
+        dx: Number(resultEditControls.quoteX.value) / 100, dy: Number(resultEditControls.quoteY.value) / 100,
+        align: resultAlignChanged ? resultEditControls.quoteAlign.value : null, size: Number(resultEditControls.quoteSize.value) / 100,
+        color: resultColorChanged ? resultEditControls.quoteColor.value : null,
+      },
+      header: { text: resultEditControls.headerText.value.trim(), dx: Number(resultEditControls.headerX.value) / 100, dy: Number(resultEditControls.headerY.value) / 100 },
+      logo: { dx: Number(resultEditControls.logoX.value) / 100, dy: Number(resultEditControls.logoY.value) / 100 },
+    };
+    try {
+      setStatus('Applying edits to this image…');
+      const blob = await r.renderWithEdits(edits);
+      const url = URL.createObjectURL(blob), oldUrl = r.url;
+      r.blob = blob; r.url = url; r.editValues = edits; r.text = edits.quote.text; r.print = await fingerprint(blob);
+      URL.revokeObjectURL(oldUrl);
+      resultEditModal.hidden = true; editingResult = null;
+      renderResults(); renderApproved();
+      setStatus('Edits applied to this image.');
+    } catch (err) {
+      console.error('Could not apply image edits:', err);
+      setStatus(`Could not apply edits (${err.message || err}).`, true);
+    } finally { button.disabled = false; }
+  };
 
   function renderResults() {
     const grid = $('#results');
@@ -6003,9 +7558,12 @@
       reject.onclick = () => setResultStatus(r, 'rejected');
       const another = iconBtn('btn secondary small', 'refresh', 'Another', 'Replace with a different idea');
       another.onclick = () => tryAnother(r, another);
+      const actions = [reject, another];
+      if (r.renderWithEdits) { const edit = iconBtn('btn secondary small edit-result', 'edit', 'Edit', 'Edit this generated image'); edit.onclick = () => openResultEditor(r); actions.push(edit); }
+      actions.push(approve);
       const meta = el('div', { className: 'meta' });
       meta.append(el('b', { textContent: r.label.layout }), document.createTextNode(r.label.style));
-      const kids = [img, meta, el('div', { className: 'card-actions' }, [reject, another, approve])];
+      const kids = [img, meta, el('div', { className: 'card-actions' }, actions)];
       if (isOk) { const badge = el('span', { className: 'badge' }); badge.innerHTML = `${ic('check')}Approved`; kids.unshift(badge); }
       return el('div', { className: `card ${isOk ? 'approved-card' : ''}` }, kids);
     }));
@@ -6060,18 +7618,35 @@
   // ---------------------------------------------------------------------------
   // ZIP download
   // ---------------------------------------------------------------------------
+  // File names: "yyyy.mm.dd whisper text.png", dated the day the ZIP is downloaded.
+  const ymd = (dt) => `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')}`;
+  const fileText = (t) => String(t || '').replace(/\*/g, '').replace(/[:?<>|"\u0000-\u001f]/g, '').replace(/[\/\\]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 200).trim() || 'whisper';
+
   $('#downloadZip').onclick = async () => {
     const approved = state.results.filter((r) => r.status === 'approved');
     if (!approved.length) return;
+    rememberUsed(approved.filter((r) => r.day)); // a downloaded month's backgrounds are never used again
     if (typeof JSZip === 'undefined') return setStatus('ZIP library failed to load (check internet connection).', true);
     const zip = new JSZip();
-    const used = new Set();
-    approved.forEach((r, i) => {
-      let name = `${String(i + 1).padStart(2, '0')}_${r.name}.jpg`;
-      while (used.has(name)) name = name.replace('.jpg', '_1.jpg');
-      used.add(name);
-      zip.file(name, r.blob);
-    });
+    const used = new Set(), today = ymd(new Date());
+    const toPng = async (blob) => {
+      if (!blob || blob.type === 'image/png') return blob; // made before the switch to PNG: convert
+      const bm = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+      c.getContext('2d').drawImage(bm, 0, 0); return new Promise((res) => c.toBlob(res, 'image/png'));
+    };
+    let wots = 0;
+    for (const [i, r] of approved.entries()) {
+      // each image and its WOT ("without text": the background alone): "yyyy.mm.dd text.png" / "yyyy.mm.dd WOT text.png"
+      const t = fileText(r.text);
+      let k = 1, name = (wot) => `${today}${wot ? ' WOT' : ''} ${t}${k > 1 ? ` (${k})` : ''}.png`;
+      while (used.has(name(false).toLowerCase())) k++; // two approved images of one whisper
+      used.add(name(false).toLowerCase());
+      zip.file(name(false), await toPng(r.blob));
+      if (r.runBare) {
+        setStatus(`Making the WOT images… ${i + 1} of ${approved.length}`);
+        try { zip.file(name(true), await toPng(await r.runBare(r.editValues || null))); wots++; } catch (e) { console.error('WOT failed:', e); }
+      }
+    }
     setStatus('Building ZIP…');
     const blob = await zip.generateAsync({ type: 'blob' });
     const a = el('a', { href: URL.createObjectURL(blob), download: `sadguru-whispers-${new Date().toISOString().slice(0, 10)}.zip` });
@@ -6079,6 +7654,6 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    setStatus(`Downloaded ${approved.length} image(s).`);
+    setStatus(`Downloaded ${approved.length} image(s)${wots ? ` and ${wots} WOT image(s)` : ''}.`);
   };
 })();

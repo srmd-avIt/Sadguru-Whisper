@@ -59,7 +59,7 @@ async function openversePhoto(id) {
   return x.url;
 }
 
-const ROUTES = new Set(['/api/drive', '/api/drive-folder', '/api/photos', '/api/photo', '/api/rate-photos', '/api/find-people', '/api/design-spec']);
+const ROUTES = new Set(['/api/sheet', '/api/drive', '/api/drive-folder', '/api/photos', '/api/photo', '/api/rate-photos', '/api/find-people', '/api/design-spec']);
 
 // Answer an /api/* request. Returns false when the path is not an API route.
 export async function handleApi(req, res, url) {
@@ -90,6 +90,21 @@ async function route(req, res, url) {
     return res.end(file.body);
   }
 
+  // A Google Sheet shared as "Anyone with the link", as CSV (one tab: gid).
+  if (url.pathname === '/api/sheet') {
+    const id = url.searchParams.get('id') || '', gid = url.searchParams.get('gid') || '0';
+    const send = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
+    if (!/^[\w-]{20,}$/.test(id) || !/^\d{1,12}$/.test(gid)) return send(400, JSON.stringify({ error: 'Invalid Google Sheets link' }));
+    try {
+      const r = await fetch(`https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}`, { redirect: 'follow', signal: AbortSignal.timeout(30000) });
+      const type = r.headers.get('content-type') || '';
+      if (!r.ok || !/text\/csv|text\/plain|application\/octet-stream/.test(type)) throw new Error('not shared');
+      return send(200, await r.text(), 'text/csv; charset=utf-8');
+    } catch {
+      return send(502, JSON.stringify({ error: 'Could not open the Google Sheet. Share it as "Anyone with the link" (Viewer) and try again.' }));
+    }
+  }
+
   if (url.pathname === '/api/drive-folder') {
     const id = url.searchParams.get('id') || '';
     if (!/^[\w-]{10,}$/.test(id)) {
@@ -112,9 +127,9 @@ async function route(req, res, url) {
     const page = Math.min(20, Math.max(1, Math.round(Number(url.searchParams.get('page')) || 1)));
     if (!q) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"q required"}'); }
     try {
-      const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=cc0,pdm&excluded_source=stocksnap&category=photograph&page_size=20&page=${page}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+      const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=cc0,pdm&excluded_source=stocksnap,rawpixel&category=photograph&page_size=20&page=${page}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
       const d = await r.json();
-      const photos = (d.results || []).filter((x) => x.url && (!x.width || Math.min(x.width, x.height) >= 700)).map((x) => {
+      const photos = (d.results || []).filter((x) => x.url && !/rawpixel/i.test(`${x.source} ${x.provider} ${x.url}`) && (!x.width || Math.min(x.width, x.height) >= 700)).map((x) => {
         photoUrls.set(x.id, x.url);
         return { id: x.id, title: x.title || '', creator: x.creator || '', source: x.source, license: x.license };
       });
@@ -190,12 +205,14 @@ async function route(req, res, url) {
     let body = '';
     try {
       for await (const chunk of req) { body += chunk; if (body.length > 12e6) return send(413, { error: 'Image too large' }); }
-      const { image, mediaType } = JSON.parse(body);
+      const { image, mediaType, instructions = '', avoid = [] } = JSON.parse(body);
+      if (!Array.isArray(avoid) || avoid.length > 24 || !avoid.every((a) => typeof a === 'string')) return send(400, { error: 'avoid must be a list of design summaries' });
       if (typeof image !== 'string' || !/^image\/(jpeg|png|webp|gif)$/.test(mediaType)) return send(400, { error: 'Send { image: <base64>, mediaType }' });
+      if (typeof instructions !== 'string') return send(400, { error: 'Visual direction must be text' });
       let mod;
       try { mod = await import('./design-spec.js'); } catch { return send(503, { error: 'AI style matching is not installed. Run "npm install" and restart.' }); }
       try {
-        return send(200, { family: await mod.designSpec(image, mediaType) });
+        return send(200, { family: await mod.designSpec(image, mediaType, instructions.slice(0, 2000), avoid.map((a) => a.slice(0, 300))) });
       } catch (err) {
         console.error('design-spec:', err && err.message);
         const { status, error } = mod.explainError(err);

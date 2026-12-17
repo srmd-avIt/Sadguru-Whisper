@@ -6,7 +6,7 @@
   "outputDirectory": "public",
   "rewrites": [
     {
-      "source": "/api/:route(drive|drive-folder|photos|photo|rate-photos|find-people|design-spec)",
+      "source": "/api/:route(sheet|drive|drive-folder|photos|photo|rate-photos|find-people|design-spec)",
       "destination": "/api/index?route=:route"
     }
   ],

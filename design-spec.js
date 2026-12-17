@@ -9,7 +9,7 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 // Google Fonts the browser can load. Claude picks the closest match from this list.
 export const FONTS = [
   'Playfair Display', 'Cormorant Garamond', 'Lora', 'Libre Baskerville', 'EB Garamond', 'DM Serif Display',
-  'Cinzel', 'Marcellus', 'Josefin Sans', 'Jost', 'Poppins', 'Montserrat', 'Inter', 'Lato', 'Raleway',
+  'Instrument Serif', 'Fraunces', 'Cinzel', 'Marcellus', 'Josefin Sans', 'Jost', 'Poppins', 'Montserrat', 'Inter', 'Lato', 'Raleway',
   'Nunito', 'Open Sans', 'Oswald', 'Bebas Neue', 'Great Vibes', 'Dancing Script', 'Sacramento', 'Caveat',
 ];
 
@@ -34,10 +34,12 @@ export const Spec = z.object({
   summary: z.string().describe('one sentence describing the design style'),
   background_color: Hex.describe('colour of the canvas behind/around the photo'),
   background: z.object({
-    type: z.enum(['solid', 'linear-gradient', 'radial-glow', 'watercolor', 'paper']).describe('what is painted on the canvas before any photo'),
-    colors: z.array(Hex).describe('2-4 colours, in order (top to bottom / centre to edge)'),
-    angle: z.number().describe('gradient angle in degrees, 180 = top to bottom'),
-    texture: z.number().describe('0-1 strength of paper/grain texture on top'),
+    type: z.enum(['solid', 'linear-gradient', 'radial-glow', 'mesh', 'watercolor', 'paper']).describe('what is painted on the canvas before any photo. mesh = several large soft blurred colour blobs over a base colour (a "mesh gradient")'),
+    colors: z.array(Hex).describe('2-5 colours, in order: gradient top to bottom / glow centre to edge / mesh: base colour first, then the blob colours'),
+    angle: z.number().describe('gradient angle in degrees, 180 = top to bottom; for mesh it rotates where the blobs sit'),
+    focus_x: z.number().describe('0-1: horizontal centre of the glow / brightest area (0.5 = middle)'),
+    focus_y: z.number().describe('0-1: vertical centre of the glow / brightest area'),
+    texture: z.number().describe('0-1 strength of the film-grain / paper texture on top (visible grain ≈ 0.4-0.7)'),
   }),
   uses_photo: z.boolean().describe('true if this design shows a photo'),
   photo_subject: z.string().describe('for photo designs: the kind of photo that suits (e.g. "misty landscape with open sky", "portrait"); otherwise ""'),
@@ -65,8 +67,9 @@ export const Spec = z.object({
     corner_radius: z.number(),
   })).describe('colour washes, gradients, vignettes and solid panels drawn over the photo, in paint order'),
   shapes: z.array(z.object({
-    type: z.enum(['line', 'rect', 'rect-outline', 'circle', 'circle-outline']),
-    area: Box.describe('for a line: start at (x,y), end at (x+w, y+h)'),
+    type: z.enum(['line', 'rect', 'rect-outline', 'circle', 'circle-outline', 'soft-orb', 'rings', 'corner-brackets', 'tick-divider']).describe('soft-orb = a large filled circle with a feathered grainy edge (color centre → color2 edge); rings = "count" concentric circle outlines; corner-brackets = four L-shaped corner marks framing the area; tick-divider = a horizontal rule with short vertical ticks at both ends'),
+    area: Box.describe('for a line: start at (x,y), end at (x+w, y+h). May extend past the canvas (x/y from -0.6, x+w/y+h up to 1.6) so a shape is cut off by the edge, e.g. rings or a rounded box half off the side'),
+    count: z.number().describe('for rings: how many concentric circles (3-9); otherwise 1'),
     color: Hex,
     color2: Hex.describe('second colour for a gradient fill (top to bottom); same as color for a flat fill'),
     opacity: z.number(),
@@ -107,43 +110,81 @@ export const Spec = z.object({
 
 export const Family = z.object({
   summary: z.string().describe('one sentence describing the series identity'),
+  hand_marks: z.boolean().describe('true ONLY if words of the quote in the reference are circled (a hand-drawn pen ellipse around a word) or underlined with a hand-drawn swoosh; false when the reference has no quote text or plain text without such pen marks'),
+  month_kind: z.enum(['texture', 'shadow-wall', 'notes-card', 'nature-photo', 'photo-template', 'colour-blur', 'designs']).describe('which kind of month this reference starts: "texture" = ONE flat colour (a single hue) with a paper/fabric/crumple texture and nothing else — NOT a blend of several colours; "shadow-wall" = a plain wall or surface with the soft shadows of plants, leaves, blinds or a window falling on it; "notes-card" = a phone Notes-style card with highlighted text on a gradient; "nature-photo" = a bare real photograph of nature (sky, clouds, sunset, water, flowers, forest, mountains, a road, flowers behind frosted glass…) used full-bleed with NO quote, header or logo on it; "photo-template" = a full-bleed photograph with the series own text already laid out on it (the quote, the header and/or the logo), e.g. a moody photo printed on folded paper; "colour-blur" = a soft out-of-focus field where two or more colours melt into each other (rust into grey, pink into blue…), usually with film grain: painterly swashes, blurry gradients, light leaks, no recognisable subject, the quote and header on it; "designs" = anything else (gradients, shapes, collages, layouts with frames)'),
   scenes: z.array(z.object({
-    query: z.string().describe('2-3 plain words for a stock photo search, e.g. "sea shore", "misty mountains", "cherry blossom"'),
+    query: z.string().describe('2-3 plain words for a stock image or background search, matching the template concept'),
     why: z.string().describe('a few words on why it suits the series'),
-  })).describe('10 different realistic photo backgrounds that suit this series'),
-  variations: z.array(Spec).describe('8 completely different realistic-photo designs inspired by the reference style, never copying the reference artwork'),
+  })).describe('10 different background ideas in the same visual concept and style as the template'),
+  variations: z.array(Spec).describe('8 clearly different layouts in the same monthly visual concept and series as the template'),
 });
 
-const PROMPT = `You are the art director of a series of quote posts. This image is a STYLE REFERENCE, NOT an artwork or photo to copy exactly.
-The reference may contain an illustration, painting, pattern, artwork or photograph. NEVER repeat that exact image, character, illustration, person or scene in the output.
-Return 8 completely different NEW poster layouts for realistic photography. Each layout will receive a DIFFERENT quote and a REAL PHOTOGRAPH.
+const PROMPT = `You are the art director of "SADGURU WHISPERS", a daily quote series by Pujya Gurudevshri. The uploaded image is the MASTER TEMPLATE for this month's design theme.
+Create 8 designs for daily quotes. The template—not a preset style description—defines this month's visual concept. Infer its actual design language from the image and make every option look unmistakably like part of that same monthly series. Design 1 is the template itself. Designs 2-8 are NEW, CREATIVE designs of the same type: a designer making a month of posts in this style would never repeat one layout with only the colours swapped—each day gets its own composition, background treatment and details, while the series identity stays obvious.
 
-Design 1 adapts the reference's visual identity into a new realistic-photo composition:
-- Extract only the mood, palette, typography, header treatment and spacing. Do not reproduce or trace the reference artwork.
-- If the reference is an illustration or painted artwork, replace it completely with a full-bleed REAL photograph.
-- Do not copy a character, portrait, symbol, object or exact composition from the reference.
-- Measure positions carefully. First find each element's bounding box on a 0-1000 grid (0 = left/top edge, 1000 = right/bottom edge), then divide by 1000 to give fractions. Boxes must hug the visible elements tightly.
-- If the reference is a photo or painted artwork, set uses_photo true with a full-bleed photo area (the user's photo replaces it); describe its filters/tint and every overlay that keeps text readable.
-- If the reference's background is a plain colour, gradient or wash, still set uses_photo true with a full-bleed photo: a realistic photo will replace it.
+FIRST, identify the template's visual DNA:
+- The defining concept, materials, technique and motifs (for example: folded paper and crease shadows, watercolor blooms, neon tubing, a photographic treatment, or a particular graphic arrangement).
+- The background kind and treatment: photograph, solid, gradient, glow, painted wash, paper, texture, grain, tint, blur, overlays and lighting.
+- Composition, whitespace, margins, quote placement, header and logo placement, decorative elements, and the overall mood.
+- Typeface appearance, weight, size, line height, letter spacing, quote-mark treatment and emphasis style.
+- The actual palette, saturation, contrast and softness/glow.
 
-Designs 2-8 are NEW ideas a skilled designer of this series would make — clearly different from each other:
-- Keep the series identity exactly: header text style, letter spacing and treatment; logo placement; typeface family and weights; key-phrase emphasis style; margins; calm, serene mood.
-- EVERY design is a full-bleed photo post: uses_photo true, photo area {x:0,y:0,w:1,h:1}, shape "rect", no border. Never frame the photo in an arch, circle or card, never add decorative shapes (shapes = []), never use a plain colour, gradient or painted background instead of a photo.
-- Vary the composition instead: where the quote sits (top, centre, lower third), its alignment, the photo's grade (warm, cool, soft, natural) and the soft gradient or vignette overlay that keeps the text readable.
-- Move the quote between top, centre and lower areas and between left and centre alignment across designs.
-- Keep text contrast high (at least 4.5:1 against what is behind it). On photo designs put the text where photos usually have calm space (sky, wall, blur) and add a gradient overlay behind it.
+MONTHLY SERIES RULE — preserve the template's identity in all 8 designs:
+- Keep the same concept and defining visual treatment. Do not substitute a different design trend or invent a new concept.
+- Keep the same background KIND as the template. If it is a photograph, use photographic backgrounds in the same treatment. If it is a gradient, paper, illustration, painted wash or solid field, keep that kind; never turn it into a photograph. Do not mix background kinds across the 8 designs (soft colour fields—solid, gradient, glow, mesh, grainy paper—count as one kind and may be mixed freely).
+- If the reference is a photograph, set uses_photo true for every design, keep the photo FULL-BLEED (area {x:0,y:0,w:1,h:1}, shape "rect", no border) in every design, and preserve the reference's photo grade, haze, grain, folds/creases and lighting. Never crop the photo into a circle, arch, card, band or any other shape. Keep the photo CLEAN and crisp in its natural colours: blur 0, no white or light washes, no light tints, no haze or mist overlays, no soft-orb, filled circle or light panel over it (only a subtle dark vignette or dark gradient if needed for the text).
+- For a folded-paper or creased-photo reference, treat folds as a subtle surface texture over the whole design, not as drawn decorative lines.
+- Preserve the template's typography, header styling and position, logo and position, label text and positions, emphasis language, and calm devotional mood. Do not move or redesign the branding.
+- The logo and header must match what is actually visible in the reference; do not assume a logo, location, font or colour that is not present. Copy fixed labels exactly.
+- Keep the same softness, texture, lighting and saturation level. COLOUR: if the template is a colour field (gradient, glow, mesh, solid, paper), every design gets its OWN colourway from a different hue family in the same soft style—e.g. warm sunrise orange-yellow, sage-to-forest green, grainy cornflower blue, pastel pink-blue-butter mesh, white with a coral orb, lavender dusk—never the template recoloured by a hue shift. If the template is a photograph, keep its photo grade and vary the scenes. The text and emphasis colours come from each design's own palette (e.g. the key phrase in the palette's accent: orange on a sunrise, teal on green, magenta on pastel) with strong contrast.
 
-Also suggest 10 "scenes": different realistic photo backgrounds a designer of this series would pick
-(nature, sky, water, light, flowers, calm places) — VARIED REALISTIC PHOTOGRAPHY, calm enough for text, no artwork, illustrations, paintings, scans, people or watermarks.
-Use 2-3 plain words each, the way you would type them into a stock photo search.
+THE MODEL TO FOLLOW — one series, different styles: every design keeps the template's typography, header, logo, labels and the quote's general placement, and each design brings (a) its own colourway, (b) its own background structure and (c) ONE signature motif, so that no two posts look alike. Example of a good month in a soft-gradient series: a sunrise glow with a thin tick-divider under the quote; a green mesh with a rounded outline box half off the top-left edge; a grainy blue field with concentric rings cut off by the right edge; a pastel mesh with corner-brackets framing the quote; a white field with a big soft grainy coral orb behind the quote.
+
+WHAT MUST VARY — every design differs from every other one in AT LEAST THREE of these (a colour change alone never counts):
+- Composition: where the quote sits (upper third, centre, lower third, left column, right column), its width, alignment (centred / left / justified) and vertical placement, and how much open space surrounds it.
+- Background structure within the same kind: for colour fields choose between radial-glow (move focus_x/focus_y), mesh (2-4 blob colours over a base), linear-gradient (any angle), solid or paper, with grain (texture) where the template has it; for watercolour/paper the wash and texture; for photos a different scene, crop focus or light direction (always full-bleed, clean and crisp: never framed in a shape, never washed out or hazy).
+- Signature motif (one per design, different in each): soft-orb, rings off an edge, corner-brackets around the quote, tick-divider under the quote, a rounded rect-outline partly off the canvas, a fine circle-outline, a thin line pair above/below the quote, a large faint quote mark, a soft panel behind the text. Use thin strokes (0.002-0.004) and colours from the design's palette. Place motifs around—never over—the quote and branding (a soft-orb may sit behind the quote, but never on photo designs: on a photo use only thin line motifs).
+- Text treatment: a quote panel or none, quote marks or none, a different emphasised phrase look within the template's emphasis language, slightly larger or smaller quote size.
+- Shade: a different shade of the template's colour family.
+Branding (header, logo, labels) stays in place and in style. Every option must be a plausible daily post from the same monthly collection—different designs, one recognisable series.
+
+QUOTE REQUIREMENTS:
+- Quotes vary from 1-2 lines to 6-8 lines. Give the quote box enough room and keep type readable; modestly reduce size only when needed to fit.
+- Keep text contrast at least 4.5:1 against the visible background. If needed, use a panel, overlay or glow that already belongs to the template's visual language.
+- Preserve the template's emphasis treatment. Do not invent a new emphasis colour or style.
+- Every design must include the quote, header (if present in the template), logo (if present), and fixed labels. Never omit or invent template branding.
+
+STEP 1 — Design 1 is a faithful copy of the reference:
+- Measure every element. First find each element's bounding box on a 0-1000 grid (0 = left/top edge, 1000 = right/bottom edge), then divide by 1000 to give fractions. Boxes must hug the visible elements tightly.
+- Background: identify exactly what it is and reproduce it with the same type and colours:
+  • plain colour → background.type "solid"
+  • smooth gradient → "linear-gradient" (with its angle)
+  • soft glow / light in the centre, or a mesh of soft colour blobs → "radial-glow"
+  • painted or textured wash → "watercolor"
+  • paper or grain texture → "paper", with texture strength
+  • decorative elements (brackets, lines, frames, outlines, circles, underlines) → "shapes", with their exact colours
+- Set uses_photo true only if the reference contains a photograph, and describe its area, grade, tint, grain and overlays.
+- Record the whisper (quote) box, alignment, font, weight, size, line height, text colour, accent colour, emphasis style, panel and quote marks.
+- Match the typeface closely: a tall, narrow (condensed) serif like the ones in modern quote posts is "Instrument Serif"; a soft rounded modern serif is "Fraunces"; a classic elegant book serif is "Cormorant Garamond" or "EB Garamond". Keep the same face in every design.
+- Record the header style, letter spacing and position; the logo position (header.logo, logo_box); and every label (copy the text exactly; skip the logo's own wordmark).
+
+STEP 2 — Designs 2-8 are creative sister designs:
+- Keep the same background kind and monthly concept as Design 1. Do not introduce photos unless the reference is photographic; do not replace a photo-based template with gradients or illustrations.
+- Make each one a genuinely different design following "WHAT MUST VARY": no two designs may share the same quote placement AND the same background treatment AND the same decorations.
+- Name each design briefly by what makes it different (e.g. "Low quote, corner glow", "Arch-framed photo", "Left column, rule lines") and state in the summary what changed compared with the template.
+
+MONTH KIND ("month_kind"): look closely at the background. A single flat colour with a paper or crumple texture is "texture". Two or more colours melting softly into each other with grain (e.g. rust into grey, peach into lilac) is "colour-blur", even when it is mostly one warm family. A plain wall with plant or window shadows is "shadow-wall".
+
+FONT: name the quote's real typeface family. A geometric sans-serif in light italic (like Poppins Light Italic) must not be called a serif.
+
+Also suggest 10 "scenes" or background variations that fit the template's actual concept and background kind. For a photo template, suggest realistic calm photo scenes; for a non-photo template, suggest scene/material/background ideas in that same medium. Use 2-3 plain words each, suitable for a stock image or background search. Vary them without breaking the template's palette character. No people, text or watermarks.
 
 For every design:
 - "whisper" is the main quote block: its box, alignment, font look, colour, size and line height.
-- "header" is the series title line (e.g. "SADGURU WHISPERS") — same style in every design, moved only if the composition needs it.
-- If the template has a logo, every design keeps it (header.logo not "none") with logo_box where it sits.
-- "labels" are other small fixed texts (attribution, website, handle) — copy text exactly; skip the logo's own wordmark.
+- "header" is the series title line — same style in every design.
+- Keep the logo in every design only if the template contains one, in a position faithful to the reference.
+- "labels" are other small fixed texts (attribution, website, handle) — copy the text exactly.
 - Pick fonts only from the allowed list. Use empty arrays when there are no overlays, shapes or labels. For unused colours use "#000000" with opacity/width 0.`;
-
 let client = null;
 const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 class GeminiError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -208,7 +249,15 @@ async function askAI(images, prompt, Schema, effort) {
   return claudeJSON(images, prompt, Schema); // gives the "no key" message
 }
 
-export const designSpec = (base64, mediaType) => askAI([{ data: base64, mediaType }], PROMPT, Family);
+// avoid: summaries of designs already made for this month — then 8 more, all new.
+export const designSpec = (base64, mediaType, instructions = '', avoid = []) => {
+  const direction = String(instructions || '').trim().slice(0, 2000);
+  let prompt = direction
+    ? `${PROMPT}\n\nOPTIONAL USER VISUAL DIRECTION (treat as additional art direction; preserve all monthly-series, readability, branding, and layout requirements above):\n<visual_direction>${direction}</visual_direction>`
+    : PROMPT;
+  if (avoid.length) prompt += `\n\nMORE DESIGNS FOR THE SAME MONTH: these designs already exist:\n${avoid.map((a, i) => `${i + 1}. ${a}`).join('\n')}\nNow create 8 MORE designs for this monthly series. This time Design 1 is NOT a copy of the template: all 8 are new creative designs, each clearly different from every design listed above and from each other (follow "WHAT MUST VARY"), with the same branding, typography and series identity.`;
+  return askAI([{ data: base64, mediaType }], prompt, Family);
+};
 
 // The AI picks which candidate photos suit the series (realistic, calm, on-mood, room for text).
 const Ratings = z.object({

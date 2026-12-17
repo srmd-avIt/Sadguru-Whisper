@@ -10,6 +10,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5aa6'/%3E%3Cpath d='M16 4c3 4 4.8 6.4 4.8 9.3a4.8 4.8 0 0 1-9.6 0C11.2 10.4 13 8 16 4z' fill='%23fbbf24'/%3E%3Cpath d='M5.5 19h21c0 4.2-4.7 7.6-10.5 7.6S5.5 23.2 5.5 19z' fill='white'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
   <header class="appbar">
@@ -45,7 +46,36 @@
       <section class="step">
         <div class="step-head"><span class="step-no">1</span><h2>Whisper</h2></div>
         <textarea id="whisper" rows="5" placeholder="What have you done with your time with your Guru? Be accountable for every moment."></textarea>
-        <p class="hint">Press Enter for a line break. Text auto-fits every layout.</p>
+        <p class="hint">Press Enter for a line break. Text auto-fits every layout. Use <b>[[words]]</b> for a round-circle mark.</p>
+        <div class="field month-field">
+          <span>Whole month <span class="label-note">· Excel / CSV or Google Sheet</span></span>
+          <label class="drop small">
+            <input type="file" id="swSheetInput" accept=".xlsx,.xls,.csv" hidden />
+            <strong>Upload the month's sheet</strong>
+            <span>One whisper per row, in an <b>SW</b> (or “Whisper”) column</span>
+          </label>
+          <div class="sheet-link">
+            <input type="url" id="sheetLink" placeholder="or paste a Google Sheets link…" />
+            <button class="btn secondary" id="sheetLoad" data-icon="link">Load</button>
+          </div>
+          <p class="hint" id="swSheetStatus">Every row becomes one image, all in your reference template's style with a different background each day. Sheet changed? Upload it again or press Load again.</p>
+          <ol id="monthList" class="month-list" hidden></ol>
+        </div>
+        <label class="field month-mode">Past months <span class="label-note">· Drive folder of published posts — their backgrounds are never used again</span>
+          <input type="url" id="archiveLink" value="https://drive.google.com/drive/folders/1Lr_7yfVMV26YRSBer7onPBIoFcBhl-CW" placeholder="https://drive.google.com/drive/folders/…" />
+        </label>
+        <label class="field month-mode">Each day
+          <select id="monthMode">
+            <option value="mix" selected>A different design from the reference, each on its own background</option>
+            <option value="same">The reference's own layout on a new photo / background each day (folded print kept)</option>
+            <option value="tint">The reference itself, a new colour each day (paper / texture)</option>
+            <option value="film">Nature photo: a new nature photo each day, film grain, key phrase in colour</option>
+            <option value="card">Notes card: the whisper highlighted in a Notes card on a new gradient each day</option>
+            <option value="blur">Colour blur: a soft grainy blur of new colours each day, the reference's text layout kept</option>
+            <option value="shadow">Light and shadow on a wall: a new wall colour and plant / window shadow each day</option>
+          </select>
+        </label>
+        <button class="btn secondary lg block" id="generateMonthBtn" data-icon="sparkles" disabled>Generate whole month</button>
       </section>
 
       <section class="step">
@@ -80,14 +110,17 @@
         <div class="step-head"><span class="step-no">3</span><h2>Layouts</h2></div>
         <div class="sub-head">
           <span class="label">Reference designs</span>
-          <button class="btn secondary small" id="addTpl" data-icon="plus">Add reference</button>
-          <input type="file" id="tplInput" accept="image/*" multiple hidden />
+          <label class="btn secondary small ref-upload" id="addTpl" data-icon="plus">Add reference
+            <input type="file" id="tplInput" accept="image/*" multiple aria-label="Add reference images" />
+          </label>
         </div>
+        <label class="field">Visual direction (optional)
+          <textarea id="designPrompt" rows="3" maxlength="2000" placeholder="Example: Keep the soft shadow texture, use muted sage and warm cream, and leave generous open space around the quote."></textarea>
+        </label>
+        <p class="hint">This direction guides the reference analysis. If you change it, the next Generate ideas click re-reads the selected reference designs.</p>
         <div id="tplList" class="tpl-list">
           <p class="hint">Add one or more finished posts as references (select several files at once to mix designs). Every reference design is used, each with its own header and logo. A new upload replaces the earlier references, and references are not saved after you close the page.</p>
         </div>
-        <p class="hint" id="libNote">Style library: your monthly posts folder on Google Drive. A reference is matched to its month, and that month's designs are mixed into the ideas. <button class="btn secondary small" id="libChange" type="button">Change folder</button></p>
-        <p class="auto-note"><span data-icon="sparkles"></span><span><b>Reference-first generation.</b> With a reference, the app keeps the same template layout and applies only the 5 colour moods to your photo. Without a reference, ideas mix 8 design styles (centred serif, glass card, bold statement, accent bar, quote mark, highlighter, thin frame, underlined) with different images — your photos, soft-focus / golden / twilight versions, and realistic painted backgrounds. With a reference ticked, ideas follow its pattern. Tip: wrap words in *stars* to choose the highlighted phrase.</span></p>
       </section>
 
       <section class="step">
@@ -232,6 +265,45 @@
     </div>
   </div>
 
+  <div id="resultEditor" class="modal" hidden>
+    <div class="modal-box result-editor-box" role="dialog" aria-label="Edit generated image">
+      <button type="button" class="modal-close icon-btn" id="resultEditClose" aria-label="Close image editor" title="Close">×</button>
+      <div class="result-editor-preview"><img id="resultEditPreview" alt="Generated image preview" /></div>
+      <div class="editor-side">
+        <div class="editor-head"><h3>Edit this image</h3><p>Adjust text and branding for this image only.</p></div>
+        <h4>Whisper</h4>
+        <label class="field">Whisper text<textarea id="editQuoteText" rows="4"></textarea></label>
+        <p class="hint">Use <b>[[words]]</b> to circle words.</p>
+        <div class="row">
+          <label class="field">Move left / right <output id="editQuoteXValue">0%</output><input id="editQuoteX" type="range" min="-35" max="35" value="0" /></label>
+          <label class="field">Move up / down <output id="editQuoteYValue">0%</output><input id="editQuoteY" type="range" min="-35" max="35" value="0" /></label>
+        </div>
+        <div class="row">
+          <label class="field">Alignment<select id="editQuoteAlign"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
+          <label class="field">Text color<input id="editQuoteColor" type="color" /></label>
+        </div>
+        <label class="field">Text size <output id="editQuoteSizeValue">100%</output><input id="editQuoteSize" type="range" min="60" max="150" value="100" /></label>
+        <h4>Header position</h4>
+        <label class="field">Header text<input id="editHeaderText" type="text" /></label>
+        <div class="row">
+          <label class="field">Left / right <output id="editHeaderXValue">0%</output><input id="editHeaderX" type="range" min="-35" max="35" value="0" /></label>
+          <label class="field">Up / down <output id="editHeaderYValue">0%</output><input id="editHeaderY" type="range" min="-35" max="35" value="0" /></label>
+        </div>
+        <h4>Logo position</h4>
+        <div class="row">
+          <label class="field">Left / right <output id="editLogoXValue">0%</output><input id="editLogoX" type="range" min="-35" max="35" value="0" /></label>
+          <label class="field">Up / down <output id="editLogoYValue">0%</output><input id="editLogoY" type="range" min="-35" max="35" value="0" /></label>
+        </div>
+        <p class="hint">Changes affect only this generated image. Text will auto-fit inside its layout.</p>
+        <div class="modal-actions">
+          <button class="btn secondary" id="resultEditCancel">Cancel</button>
+          <button class="btn primary" id="resultEditSave" data-icon="check">Apply changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="whisper-marks.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -47,6 +47,8 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
 ## How to use
 1. Type the whisper. Wrap words in `*stars*` to choose the **bold-italic** phrase yourself
    (otherwise the key phrase is picked automatically, e.g. "*silent ambassador of dharma.*").
+   - Use `[[double brackets]]` to draw a hand-drawn round circle around specific words.
+   - Markup example: `[[Failure]] is a feedback.`
 2. (Optional) Add photos — upload/drag-drop, or paste Google Drive links (shared as "Anyone with the link").
    - **A Drive folder link** (`drive.google.com/drive/folders/…`): every photo in the folder is checked
      and **only the photos that suit the whisper are used** (AI score ≥ 6/10 — e.g. 2 of 5); the other designs
@@ -88,9 +90,96 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
    Every idea gets its own image and its own look — never one design copied onto all photos.
 4. Click **Generate ideas** → the 10 best designs. **More ideas** adds more; **Another** swaps one design.
 5. **Approve** the ones you like (click an image to preview large).
-6. **Download ZIP** to get all approved images (JPG).
+6. **Download ZIP** to get all approved images as PNG, named `yyyy.mm.dd whisper text.png`
+   (the date is the day of the download, e.g. `2026.12.17 Pure thoughts create a pure planet.png`).
 
 Change the whisper and press Generate again to make more — approved images are kept.
+
+## Whole month from a sheet
+1. In step 1, upload the month's **Excel / CSV** file, or paste a **Google Sheets link** (shared as
+   "Anyone with the link") and press **Load**. One whisper per row, in a column named `SW` (or `Whisper` /
+   `Quote`); without such a header the column with the longest text is used. An optional `Date` / `Day`
+   column labels each day. The tab that is open in the Google link is read (`#gid=` in the link).
+   Sheet changed? Upload it again or press **Load** again.
+2. Add the reference template (step 3), and optionally photos / a Drive folder (step 2).
+3. Choose **Each day**: *a different design from the reference* (default), *the reference's own
+   layout* (only the background changes), or *the reference itself, a new colour each day*: the
+   reference's own paper/texture (creases, speckles, grain) in a new colour every day, same text layout,
+   no added shapes. Colours come from a set of 50 rich muted tones (26 pastels for a light reference),
+   skip any colour a past month's post used (from the Past months folder), change order every month and
+   never sit next to a similar one. Each day's surface is also different: the texture is turned, flipped
+   and zoomed so the creases fall elsewhere, the light comes from a new side, and every third day the
+   colour shifts softly into a related second colour. That last mode is picked automatically when the reference is
+   one flat colour with a texture; a mode chosen by hand is kept.
+   A fourth mode, *light and shadow on a wall*, is for references like a peach wall with plant shadows
+   (the April 2026 look): every day a newly painted wall — a soft colour from 26 (peach, white, cool
+   grey, taupe, blush, latte, sage, mist blue, …; colours past posts used are skipped) with fine plaster
+   grain and daylight from one side — and a new shadow falling across it: palm fronds, a leafy branch,
+   big leaves, window blinds, a window frame, or a window with a branch. The whisper sits in the clear
+   light on the other side (right-, left- or centre-aligned to match), in dark ink (white on a dark wall).
+   It is picked automatically when the reference is a plain wall in light and shadow. The special days
+   with a photo of Pujya Gurudevshri are not made here — add those by hand.
+   A fifth mode, *Notes card*, is for references like a phone Notes card on a gradient (the August 2026
+   look): a cream card ("< Notes", undo/redo, share, more) with the day's whisper selected — every line
+   on a yellow highlight bar between two selection handles, in a serif — on a new soft gradient each day
+   (24 colour schemes × sweep, orb, mesh, fade, streaks or glow, with grain; a new order every month and
+   schemes past posts used are left out). The card keeps the reference's size and grows only for a long
+   whisper. It is picked automatically when the reference shows such a card.
+   A sixth mode, *Nature photo*, is for a bare nature photo as the reference (the January 2026 look): a
+   different nature photo every day (skies, sunsets, water, roads, forests, mountains, wildflowers,
+   flowers behind frosted glass, …; never one a past month used) with film grain; the whisper centred in
+   the calmest band of the photo in a tall condensed serif (Instrument Serif), white or dark to suit the
+   photo, the key phrase in an accent colour. Words are circled / underlined by hand only when the reference
+   itself has such pen marks (the AI checks).
+   A *photo template* — a photo with the series' own text already laid on it, like the November 2026
+   folded-print posts (logo and spaced header at the top, a thin sans-serif whisper with the key phrase in
+   bold italic, creases across the page) — uses *the reference's own layout on a new photo each day*: the
+   same typography, logo, header and fold creases, on a new calm, cinematic photo every day (misty
+   forests, a hand writing, incense smoke, hands at sunset, water drops, candles, roads, light rays,
+   blossom, …, picked to suit the month's whispers; never one a past month used).
+   A *Colour blur* mode is for a soft, grainy, out-of-focus blur of colours as the reference (the
+   December 2026 look): a new blur every day, painted fresh (32 colour mixes × painterly swashes,
+   drifting blobs, a light flare from a corner, long-exposure bands or a soft sweep; a new order every
+   month, mixes past posts used are left out), with fine film grain. The whisper keeps the reference's
+   place, in a light sans italic (Poppins Light Italic), in a deep shade of the colour behind it or white
+   on deep colours. When the area behind the whisper or header is too busy to read, the blur's shapes
+   are repainted, never covered with a haze.
+   The AI says which kind of month a reference starts (texture, shadow wall, Notes card, nature photo,
+   photo template, colour blur or other designs) and the matching mode is picked; a mode chosen by hand is kept.
+   Stock photos that carry a plain white/grey frame or letterbox bars are cropped so no strip shows. With the default, the AI designs new posts of the same type as
+   the reference — one series, different styles: the same typography, header, logo and quote placement,
+   and for each design its own colourway, its own background structure (glow anywhere, soft mesh of
+   colour blobs, gradient, grain) and one signature motif (soft grainy orb, rings off an edge, corner
+   brackets, tick divider, a rounded box half off the canvas, …) — not the template recoloured. For photo
+   references the photo grade stays and the scene, crop, light and colour wash vary; the photo is always
+   full-bleed (never cut into a circle, arch or card) and clean: no blur, white haze, light wash, soft
+   white orb or light text panel over it. If the text would get lost on a photo it turns white with a soft
+   shadow (or dark) instead of getting a white glow. Watermarked stock sources (rawpixel) are skipped.
+   Only design 1 (the template itself) uses the reference's own background; every other design paints its own.
+   **Colours never repeat nearby:** for colour-field designs the app checks each day's colour family (from the
+   finished image) and never repeats one within 5 days — a design keeps its own colours when they are fresh,
+   otherwise it gets one of 12 soft colourways (sunrise, sage forest, cornflower, pastel prism, lavender dusk,
+   teal mist, blush, midnight, golden sand, rose, mint lemon, plum) that recolours background, text, key
+   phrase and motifs together (`COLOURWAYS`, `applyColourway()`). For a month it asks once more for 8 further new
+   designs (16 in all). Days use the designs in turn.
+   Press **Generate whole month** → one image per row (Day 1…30), each on a **different background**: a different photo for every day while there are enough (your photos,
+   then free CC0 photos the app keeps finding until there is one per day), then other looks of them and
+   painted scenes. A reference that is not a photo design gets a different colourway each day.
+   The AI checks photos once for the whole month (not once per day).
+   **Never a past background:** "Past months" is the Drive folder of published posts
+   (`2026.04.01 <whisper>.png` + `2026.04.01 WOT <whisper>.png`, WOT = the background without text).
+   The app reads each day's background once (≈1–2 min the first time, then only new posts) and skips any
+   photo that matches one — also when re-cropped or re-graded — by comparing fine detail and colour
+   (`matchesArchive()`). Backgrounds of every month you **download** are also remembered by photo id in
+   this browser and never used again (`rememberUsed()`).
+4. All days are approved automatically; **Another** on a day swaps in a background no other day uses.
+   **Download ZIP** gives PNGs named `yyyy.mm.dd whisper text.png`, dated the day of the download.
+   With every image comes its WOT ("without text"): the same background — same photo and crop,
+   colours, grain, shadows and folds — with no whisper, header, logo or divider line, named
+   `yyyy.mm.dd WOT whisper text.png`. WOTs are drawn when the ZIP is made (`runBare` / `bare`).
+   Characters files cannot hold (`? : / " * < > |`) are left out.
+   Running the month again replaces the previous month's images.
+(Code: `sheetWhispers()`, `generateMonth()`, `drawDay()` in `public/app.js`; `/api/sheet` in `api-core.js`.)
 
 ## Customize
 Layouts and text styles are defined at the top of `public/app.js` (`LAYOUTS`, `STYLES`).
