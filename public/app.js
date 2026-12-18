@@ -2350,9 +2350,9 @@
     ol.replaceChildren(...list.map((d) => el('li', { title: d.text }, [...(d.date ? [el('b', { textContent: `${d.date} · ` })] : []), document.createTextNode(d.text.replace(/\s+/g, ' '))])));
     $('#generateMonthBtn').disabled = !list.length;
     const label = $('#generateMonthBtn').lastChild;
-    if (label && label.nodeType === 3) label.textContent = list.length ? `Generate whole month (${list.length})` : 'Generate whole month';
+    if (label && label.nodeType === 3) label.textContent = list.length ? `Generate month (${list.length})` : 'Generate month';
     if (!list.length) return sheetStatus(`No whispers found in ${from}. Put one whisper per row in a column named "SW" (or "Whisper").`, true);
-    sheetStatus(`${list.length} whisper${list.length > 1 ? 's' : ''} loaded from ${from}. Add a reference template, then press Generate whole month.`);
+    sheetStatus(`${list.length} whisper${list.length > 1 ? 's' : ''} loaded from ${from}. Add a reference template, then press Generate month (at the bottom, beside Generate ideas).`);
     if (!$('#whisper').value.trim()) $('#whisper').value = list[0].text;
   }
   $('#swSheetInput').addEventListener('change', async (event) => {
@@ -2362,7 +2362,9 @@
     if (typeof XLSX === 'undefined') return sheetStatus('Could not load the Excel reader. Check your internet connection and reload.', true);
     try {
       sheetStatus('Reading sheet…');
-      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const wb = /\.csv$/i.test(file.name) || file.type === 'text/csv' // a CSV is UTF-8 text (curly quotes, dashes, Gujarati…), not Latin-1 bytes
+        ? XLSX.read(await file.text(), { type: 'string', cellDates: true })
+        : XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
       let list = [];
       for (const name of wb.SheetNames) { // the first tab that has whispers
         list = sheetWhispers(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false, dateNF: 'd mmm yyyy' }));
@@ -2400,6 +2402,7 @@
     check: '<path d="M20 6 9 17l-5-5"/>',
     'check-all': '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     sparkles: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
     download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
     upload: '<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 21h14"/>',
@@ -2762,8 +2765,12 @@
   $('#tplInput').onchange = async (e) => {
     const files = [...e.target.files].filter((f) => f.type.startsWith('image/'));
     e.target.value = '';
+    await addReferenceFiles(files);
+  };
+  // Reference designs from uploaded files or Google Drive (each a Blob with a name).
+  async function addReferenceFiles(files) {
     if (!files.length) return;
-    const btn = $('#addTpl'), fileInput = e.currentTarget;
+    const btn = $('#addTpl'), fileInput = $('#tplInput');
     btn.classList.add('is-disabled'); fileInput.disabled = true;
     let added = 0, same = 0;
     const seenFiles = new Set();
@@ -2800,7 +2807,49 @@
       renderTplList();
       setStatus(`${added} reference${added > 1 ? 's' : ''} added — ideas now follow ${added > 1 ? 'all of them' : 'it'}.${same ? ` ${same} duplicate file${same > 1 ? 's were' : ' was'} skipped.` : ''}${off ? ` The previous reference${off > 1 ? 's were' : ' was'} removed.` : ''}`);
     }
-  };
+    return added;
+  }
+
+  // A reference from a Google Drive link: one image file, or a folder (its first few images).
+  const REF_FOLDER_MAX = 4;
+  async function addReferenceLink() {
+    const box = $('#tplLink'), link = box.value.trim();
+    if (!link) return;
+    const go = $('#tplLinkBtn'); go.disabled = true;
+    try {
+      if (!/drive\.google\.com|docs\.google\.com|^[\w-]{20,}$/.test(link)) throw new Error('Paste a Google Drive link (a shared image file or folder).');
+      let items = [];
+      const fid = folderId(link) || maybeFolder(link);
+      if (fid) {
+        setStatus('Reading the Google Drive folder…');
+        const res = await fetch(`/api/drive-folder?id=${encodeURIComponent(fid)}`);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const imgs = data.files.filter((f) => /\.(png|jpe?g|webp|gif|heic|bmp)$/i.test(f.name || '') || !/\.[a-z0-9]{2,4}$/i.test(f.name || ''));
+          if (!imgs.length) throw new Error('No images found in that folder.');
+          items = imgs.slice(0, REF_FOLDER_MAX);
+        } else if (folderId(link)) throw new Error(data.error || 'Could not read the folder. Share it as "Anyone with the link".');
+      }
+      if (!items.length) { const id = driveId(link); if (!id) throw new Error('That does not look like a Google Drive file or folder link.'); items = [{ id, name: '' }]; }
+      const files = [];
+      for (const [n, it] of items.entries()) {
+        setStatus(`Downloading reference ${n + 1} of ${items.length} from Google Drive…`);
+        const res = await fetch(`/api/drive?id=${encodeURIComponent(it.id)}&sz=2000`);
+        if (!res.ok) throw new Error((await res.text()) || 'Could not download the image.');
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('That Drive file is not an image.');
+        files.push(new File([blob], (it.name || `drive-reference-${it.id.slice(0, 6)}`).replace(/\.[^.]+$/, '') + '.' + (blob.type.split('/')[1] || 'png'), { type: blob.type }));
+      }
+      const added = await addReferenceFiles(files);
+      if (added) box.value = '';
+      if (items.length === REF_FOLDER_MAX) setStatus(`${added} reference${added > 1 ? 's' : ''} added from the folder (its first ${REF_FOLDER_MAX} images; paste single file links for others).`);
+    } catch (err) {
+      setStatus(err.message || 'Could not add the reference from Google Drive.', true);
+    } finally { go.disabled = false; }
+  }
+  $('#tplLinkBtn').onclick = addReferenceLink;
+  $('#tplLink').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addReferenceLink(); } });
+  $('#tplLink').addEventListener('paste', () => setTimeout(() => { if ($('#tplLink').value.includes('drive.google.com')) addReferenceLink(); }, 50));
 
   // ---------- Template editor ----------
   const ed = { tpl: null, draft: null, isNew: false, drag: null, raf: 0 };
@@ -3824,6 +3873,24 @@
     return out;
   }
 
+  // The editor's text colour — but one put on all images at once is skipped where it would not be readable.
+  function pickedInk(q, canvas, box) {
+    if (!/^#[0-9a-f]{6}$/i.test((q && q.color) || '')) return null;
+    if (q.colorAll) { // judged against the darkest (dark colour) or lightest (light colour) part behind the text
+      const rgb = hexRgb(q.color), st = lumStats(canvas, box), l = relLum(rgb) > .4 ? st.hi : st.lo;
+      if (contrast(rgb, [l, l, l]) < 2.5) return null;
+    }
+    return q.color;
+  }
+  // The editor's font choice (family, weight, upright / italic) over a renderer's own font set.
+  function fontEdit(pf, q) {
+    if (!q || !(q.font || q.weight || q.italic)) return pf;
+    const out = { ...pf };
+    if (q.font) { out.family = q.font; out.emFamily = q.font; }
+    if (q.weight) { out.light = +q.weight; out.bold = Math.min(800, Math.max(+q.weight + 200, 600)); }
+    if (q.italic) { out.style = q.italic; out.emStyle = q.italic === 'italic' ? 'italic' : 'normal'; }
+    return out;
+  }
   const richFont = (pf, em, size) => (em ? `${pf.emStyle || 'italic'} ${pf.bold} ${size}px "${pf.emFamily || pf.family}"` : `${pf.style ? `${pf.style} ` : ''}${pf.light} ${size}px "${pf.family}"`);
   function layoutRich(ctx, words, emph, pf, maxW, maxH, maxSize, minSize, lh) {
     let res = null;
@@ -4447,7 +4514,8 @@
 
   async function renderPattern({ pat, im, theme, v, text, W, H, logo, brand, edits = null }) {
     const quoteEdit = edits && edits.quote || {};
-    const pf = PATTERN_FONTS[v.f % PATTERN_FONTS.length];
+    if (quoteEdit.font) await loadFontFamily(quoteEdit.font);
+    const pf = fontEdit(PATTERN_FONTS[v.f % PATTERN_FONTS.length], quoteEdit);
     const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('400 20px Poppins')]);
     const words = parseWhisper(text);
@@ -4513,7 +4581,7 @@
       gr.addColorStop(0, `rgba(16,20,28,${a})`); gr.addColorStop(.6, `rgba(16,20,28,${a * .75})`); gr.addColorStop(1, 'rgba(16,20,28,0)');
       ctx.fillStyle = gr; ctx.fillRect(0, 0, W, end);
     }
-    if (/^#[0-9a-f]{6}$/i.test(quoteEdit.color || '')) ink = quoteEdit.color;
+    { const pk = pickedInk(quoteEdit, c, zone); if (pk) ink = pk; }
     const inkLight = relLum(hexRgb(ink)) > .5;
 
     // 3. folded-paper texture: laid over the finished idea (foldPrint), the reference's own folds
@@ -4572,6 +4640,14 @@
   // more = true: the next page of results for every scene, added to the photos already found.
   // month = { scenes }: a whole month needs many photos — these scenes (each on its next page), a lower
   // bar (anything the AI finds usable, not only its favourites) and more photos per scene.
+  // One photo search. When the free search has used up its searches, state.photoLimited is set so
+  // the app can say so instead of quietly reusing the same photos.
+  async function searchPhotos(q, page) {
+    if (state.photoLimited && Date.now() - state.photoLimited < 15 * 60e3) return []; // try again after 15 minutes
+    const d = await (await fetch(`/api/photos?q=${encodeURIComponent(q)}&page=${page}`)).json();
+    state.photoLimited = d.limited ? Date.now() : 0;
+    return d.photos || [];
+  }
   async function findScenePhotos(tpl, more = false, month = null) {
     const fam = tpl.family;
     if (!fam.variations.some((x) => x.uses_photo)) { tpl.stock = []; return 0; }
@@ -4588,7 +4664,7 @@
         const page = tpl.pageOf.has(sc.query) ? tpl.pageOf.get(sc.query) + 1 : more && !month ? tpl.photoPage : 1;
         tpl.pageOf.set(sc.query, page);
         if (page > 12) return;
-        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(sc.query)}&page=${page}`)).json();
+        const photos = await searchPhotos(sc.query, page);
         for (const ph of photos.filter((p) => !tpl.seenStock.has(p.id)).slice(0, month ? 6 : 4)) {
           tpl.seenStock.add(ph.id);
           try {
@@ -4669,7 +4745,7 @@
     let done = 0;
     await pool(scenes, 5, async (q) => {
       try {
-        const { photos = [] } = await (await fetch(`/api/photos?q=${encodeURIComponent(q)}&page=${page}`)).json();
+        const photos = await searchPhotos(q, page);
         for (const ph of photos.filter((p) => !N.seen.has(p.id)).slice(0, 4)) {
           N.seen.add(ph.id);
           try {
@@ -4878,6 +4954,7 @@
     });
   }
   function drawBlurField(ctx, d, W, H) {
+    if (d.glow) return drawGlowField(ctx, d, W, H); // a February-style glow
     let sd = (d.look + 7) * 2654435761 >>> 0;
     const rnd = () => ((sd = (sd * 1103515245 + 12345) >>> 0) / 4294967296);
     const S = 180, sc = document.createElement('canvas'); sc.width = sc.height = S; // painted small, blurred, then enlarged: perfectly smooth
@@ -4918,6 +4995,145 @@
     ctx.drawImage(s2, S * .04, S * .04, S * .92, S * .92, 0, 0, W, H);
     ctx.restore();
     filmGrain(ctx, W, H, .5 + rnd() * .15); // the reference's fine film grain (it also hides any banding)
+  }
+  // ---- "Gradient glow" months --------------------------------------------------
+  // Bright grainy colour glows (the February look): a sun-like glow, a two-colour wash, a mottled field,
+  // pastel mist, one soft orb on white, a flowing ribbon, a horizontal ellipse glow or an aurora cross —
+  // new colours and shape every day. A small centred condensed serif whisper, its key phrase in a second
+  // colour, and one thin line ornament (arcs, sparkle, brackets, ring, rule, waves, outline, line, dots).
+  const GLOW_PALETTES = [
+    ['#ff8a3d', '#ffb27a', '#fff38a', '#ffe1c7'], ['#1f6f5c', '#8fc7b0', '#dfeee6', '#f3f7f4'], ['#3b82f6', '#93c5fd', '#dbeafe', '#f5f9ff'],
+    ['#d9570f', '#f08a24', '#f6c26b', '#fbe3c5'], ['#2f5fb8', '#5b8fd6', '#a9c6ee', '#e8f0fb'], ['#f6b6c8', '#b7dcf5', '#fff3b0', '#fbf3f7'],
+    ['#c8102e', '#f05a28', '#ff9a6b', '#ffe0d4'], ['#7a2433', '#d8663f', '#f3a27a', '#fbe7dc'], ['#f26a3d', '#ffd0b5', '#fff4ec', '#ffffff'],
+    ['#1f8a8a', '#a7d8d6', '#e7f3f2', '#f7fbfb'], ['#5b2a86', '#9b5de5', '#d1b3ff', '#efe6ff'], ['#ff2e7e', '#ff7eb3', '#ffc2d9', '#fff0f6'],
+    ['#f4a3a3', '#f7c6a8', '#fde3d0', '#fff8f2'], ['#d63a5a', '#f2b544', '#fde8c4', '#f2ece4'], ['#0f5d63', '#2bb3a3', '#c7e86b', '#f2f7d8'],
+    ['#ff4d2e', '#ff9f68', '#ffe3d1', '#ffffff'], ['#1c4f2f', '#3f8a54', '#cfe3c8', '#f1f6ee'], ['#e2725b', '#f7b267', '#f4e1c1', '#fffaf2'],
+    ['#8a5a3b', '#c79a6b', '#ece0d1', '#f8f3ec'], ['#3a0ca3', '#4361ee', '#4cc9f0', '#e0f7ff'], ['#b5179e', '#f72585', '#ffb3d9', '#fff0fa'],
+    ['#fb8500', '#ffb703', '#ffe8a3', '#fff8e1'], ['#2a9d8f', '#e9c46a', '#f4a261', '#fdf3e3'], ['#6a994e', '#a7c957', '#f2e8cf', '#fbf8ef'],
+    ['#d00000', '#faa307', '#ffba08', '#fff1d6'], ['#023e8a', '#0096c7', '#90e0ef', '#eaf8fc'], ['#9d4edd', '#ff6d00', '#ffd6a5', '#fff4e6'],
+    ['#b5838d', '#e5989b', '#ffcdb2', '#fff4ee'],
+  ];
+  const GLOW_STYLES = ['sun', 'wash', 'mottle', 'pastel', 'orb', 'ribbon', 'ellipse', 'aurora'];
+  const GLOW_ORNAMENTS = ['arcs', 'sparkle', 'brackets', 'ring', 'rule', 'waves', 'outline', 'vline', 'dots', 'none'];
+  // where the whisper sits (box as fractions, alignment): mostly centred, sometimes low-left, high or right
+  const GLOW_SPOTS = [
+    { box: { x: .14, y: .4, w: .72, h: .2 }, align: 'center' }, { box: { x: .14, y: .38, w: .72, h: .22 }, align: 'center' },
+    { box: { x: .08, y: .62, w: .56, h: .2 }, align: 'left' }, { box: { x: .14, y: .26, w: .72, h: .2 }, align: 'center' },
+    { box: { x: .14, y: .5, w: .72, h: .2 }, align: 'center' }, { box: { x: .4, y: .36, w: .5, h: .24 }, align: 'right' },
+    { box: { x: .1, y: .4, w: .56, h: .22 }, align: 'left' },
+  ];
+  function planGlows(tpl, N, seedText = '') {
+    let own = '#000000';
+    try { own = surfaceTone(tpl).hex; } catch {}
+    const order = planColours(GLOW_PALETTES.map((x) => x[0]), own, N, seedText, 0); // past posts' colours left out, neighbours far apart
+    let seed = [...seedText].reduce((a, ch) => (a * 47 + ch.charCodeAt(0)) >>> 0, 23);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    const shuffle = (list) => list.map((k) => [rnd(), k]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    const styles = shuffle(GLOW_STYLES), orns = shuffle(GLOW_ORNAMENTS), spots = GLOW_SPOTS.map((x, k) => k);
+    return order.map((h, n) => ({ blur: true, glow: true, palette: (GLOW_PALETTES.find((x) => x[0] === h) || GLOW_PALETTES[n % GLOW_PALETTES.length]).slice(),
+      style: styles[n % styles.length], ornament: orns[(n * 3) % orns.length], spot: spots[(n * 5 + (n >> 2)) % spots.length], look: n }));
+  }
+  function drawGlowField(ctx, d, W, H) {
+    let sd = (d.look + 11) * 2654435761 >>> 0;
+    const rnd = () => ((sd = (sd * 1103515245 + 12345) >>> 0) / 4294967296);
+    const S = 220, sc = document.createElement('canvas'); sc.width = sc.height = S;
+    const x = sc.getContext('2d'), [a, b, c, e] = d.palette;
+    const blob = (cx, cy, r, stops, sy = 1) => {
+      x.save(); x.translate(cx, cy); x.scale(1, sy);
+      const g = x.createRadialGradient(0, 0, 0, 0, 0, r); stops.forEach(([o, col, al]) => g.addColorStop(o, rgba(col, al)));
+      x.fillStyle = g; x.fillRect(-S * 2, -S * 2, S * 4, S * 4); x.restore();
+    };
+    const corner = () => [[0, 0], [S, 0], [0, S], [S, S]][(rnd() * 4) | 0];
+    if (d.style === 'sun') { // a bright sun-like glow on a warm ground, deeper colour in one corner
+      x.fillStyle = e; x.fillRect(0, 0, S, S);
+      const [kx, ky] = corner(); blob(kx, ky, S * .8, [[0, a, 1], [1, a, 0]]);
+      blob(S * (.35 + rnd() * .3), S * (.3 + rnd() * .3), S * .42, [[0, c, 1], [.55, b, .75], [1, b, 0]]);
+    } else if (d.style === 'wash') { // a two-colour wash across the page
+      const an = rnd() * Math.PI * 2, R = S * .75, g = x.createLinearGradient(S / 2 - Math.cos(an) * R, S / 2 - Math.sin(an) * R, S / 2 + Math.cos(an) * R, S / 2 + Math.sin(an) * R);
+      g.addColorStop(0, a); g.addColorStop(.6, b); g.addColorStop(1, c); x.fillStyle = g; x.fillRect(0, 0, S, S);
+      blob(S * rnd(), S * rnd(), S * .4, [[0, c, .5], [1, c, 0]]);
+    } else if (d.style === 'mottle') { // one colour, softly mottled
+      x.fillStyle = b; x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 7; i++) blob(S * rnd(), S * rnd(), S * (.15 + rnd() * .2), [[0, i % 2 ? a : c, .55], [1, i % 2 ? a : c, 0]]);
+    } else if (d.style === 'pastel') { // pastel mist
+      x.fillStyle = e; x.fillRect(0, 0, S, S);
+      for (const [col, r] of [[a, .5], [b, .45], [c, .4]]) blob(S * rnd(), S * rnd(), S * r, [[0, col, .85], [1, col, 0]]);
+    } else if (d.style === 'orb') { // one soft orb on a light ground
+      x.fillStyle = e; x.fillRect(0, 0, S, S);
+      const cx = S * (.42 + rnd() * .16), cy = S * (.42 + rnd() * .16), r = S * (.36 + rnd() * .08);
+      blob(cx, cy, r, [[0, c, 1], [.45, b, .95], [.8, a, .85], [1, a, 0]]);
+    } else if (d.style === 'ribbon') { // a deep ribbon flowing through
+      x.fillStyle = b; x.fillRect(0, 0, S, S);
+      x.strokeStyle = a; x.lineWidth = S * (.28 + rnd() * .12); x.lineCap = 'round'; x.beginPath();
+      const up = rnd() < .5; x.moveTo(S * (.2 + rnd() * .3), up ? -S * .1 : S * 1.1); x.bezierCurveTo(S * 1.1, S * .4, -S * .1, S * .6, S * (.5 + rnd() * .3), up ? S * 1.1 : -S * .1); x.stroke();
+      blob(S * rnd(), S * rnd(), S * .3, [[0, c, .6], [1, c, 0]]);
+    } else if (d.style === 'ellipse') { // a wide glow on a calm ground
+      x.fillStyle = e; x.fillRect(0, 0, S, S);
+      blob(S / 2, S * (.45 + rnd() * .1), S * .48, [[0, a, 1], [.35, b, .9], [.75, c, .6], [1, c, 0]], .5);
+    } else { // aurora: colours meeting in a soft cross
+      x.fillStyle = e; x.fillRect(0, 0, S, S);
+      blob(0, 0, S * .75, [[0, a, 1], [1, a, 0]]); blob(S, S, S * .75, [[0, b, 1], [1, b, 0]]);
+      blob(S, 0, S * .6, [[0, c, .9], [1, c, 0]]); blob(0, S, S * .6, [[0, b, .7], [1, b, 0]]);
+    }
+    const s2 = document.createElement('canvas'); s2.width = s2.height = S; const y2 = s2.getContext('2d');
+    y2.filter = `blur(${S * (d.style === 'orb' || d.style === 'ellipse' ? .02 : .045)}px)`; y2.drawImage(sc, -S * .06, -S * .06, S * 1.12, S * 1.12);
+    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(s2, S * .03, S * .03, S * .94, S * .94, 0, 0, W, H);
+    ctx.restore();
+    filmGrain(ctx, W, H, .62 + rnd() * .12); // the February grain
+  }
+  function glowSpec(spec, t) {
+    const spot = GLOW_SPOTS[t.spot || 0];
+    return { ...spec, uses_photo: false, overlays: [], shapes: [], labels: [], photo: { ...(spec.photo || {}), area: { x: 0, y: 0, w: 0, h: 0 } },
+      // the February series' type: a condensed serif, small and centred, the key phrase in a second colour
+      whisper: { ...spec.whisper, box: spot.box, align: spot.align, vertical: 'middle', line_height: 1.08, panel_opacity: 0, shadow: false, quote_marks: false,
+        emphasis: 'color', emphasis_color: '#c2410c', emphasis_font_family: 'Instrument Serif', emphasis_weight: 400,
+        style: { ...spec.whisper.style, font_family: 'Instrument Serif', font_weight: 400, italic: false, uppercase: false, letter_spacing: 0, size: .046 } }, _tint: t };
+  }
+  const GLOW_ACCENT_DARK = ['#c2410c', '#1d4ed8', '#be185d', '#b45309', '#6d28d9', '#0f766e', '#b91c1c', '#9d174d'];
+  const GLOW_ACCENT_LIGHT = ['#ffd27a', '#ffb3c7', '#9ee7ff', '#d9f99d', '#ffc9a3', '#e9d5ff', '#fde68a'];
+  // The second colour for the key phrase: stands apart from the field behind it and from the ink.
+  function glowAccent(src, box, ink, look) {
+    const set = relLum(hexRgb(ink)) > .5 ? GLOW_ACCENT_LIGHT : GLOW_ACCENT_DARK, bg = regionColour(src, box), [bh] = toHsl(bg);
+    const dist = (h) => Math.abs(((toHsl(hexRgb(h))[0] - bh) % 360 + 540) % 360 - 180);
+    const ok = set.filter((h) => dist(h) > 45 && contrast(hexRgb(h), bg) >= 2.6);
+    const list = ok.length ? ok : set.filter((h) => contrast(hexRgb(h), bg) >= 2.6);
+    return list.length ? list[look % list.length] : null;
+  }
+  // One thin line ornament, in the text's colour, kept off the whisper.
+  function drawOrnament(ctx, kind, box, color, W, H, look) {
+    if (!kind || kind === 'none') return;
+    ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.globalAlpha = .72; ctx.lineWidth = Math.max(1.5, W * .0022); ctx.lineCap = 'round';
+    const flip = look % 2 === 1;
+    if (kind === 'arcs') { // concentric rings coming in from one edge
+      const cx = flip ? -W * .02 : W * 1.02, cy = H * (.22 + (look % 3) * .05);
+      ctx.lineWidth = Math.max(2, W * .003);
+      for (let i = 0; i < 7; i++) { ctx.beginPath(); ctx.arc(cx, cy, W * (.07 + i * .022), 0, Math.PI * 2); ctx.stroke(); }
+    } else if (kind === 'sparkle') { // a four-point star in a corner
+      const cx = flip ? W * .2 : W * .8, cy = H * .8, r = W * .075;
+      ctx.beginPath(); for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2; ctx.moveTo(cx, cy); ctx.quadraticCurveTo(cx + Math.cos(an + Math.PI / 4) * r * .08, cy + Math.sin(an + Math.PI / 4) * r * .08, cx + Math.cos(an) * r, cy + Math.sin(an) * r); }
+      ctx.stroke(); ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.quadraticCurveTo(cx, cy, cx, cy - r); ctx.quadraticCurveTo(cx, cy, cx + r, cy); ctx.quadraticCurveTo(cx, cy, cx, cy + r); ctx.quadraticCurveTo(cx, cy, cx - r, cy); ctx.stroke();
+    } else if (kind === 'brackets') { // corner marks framing the whisper
+      const m = W * .07, x0 = Math.max(W * .05, box.x - m), y0 = Math.max(H * .16, box.y - m * 1.4), x1 = Math.min(W * .95, box.x + box.w + m), y1 = Math.min(H * .86, box.y + box.h + m * 1.4), k = W * .025;
+      for (const [px, py, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) { ctx.beginPath(); ctx.moveTo(px, py + dy * k); ctx.lineTo(px, py); ctx.lineTo(px + dx * k, py); ctx.stroke(); }
+    } else if (kind === 'ring') { // a tilted ellipse around the whisper
+      ctx.beginPath(); ctx.ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w * .7, Math.max(box.h * 1.7, W * .15), flip ? .16 : -.16, 0, Math.PI * 2); ctx.stroke();
+    } else if (kind === 'rule') { // a short rule with end ticks under the whisper
+      const y = Math.min(H * .86, box.y + box.h + W * .06), w = W * .22, cx = box.x + box.w / 2, t = W * .006;
+      ctx.beginPath(); ctx.moveTo(cx - w, y); ctx.lineTo(cx + w, y); ctx.moveTo(cx - w, y - t); ctx.lineTo(cx - w, y + t); ctx.moveTo(cx + w, y - t); ctx.lineTo(cx + w, y + t); ctx.stroke();
+    } else if (kind === 'waves') { // three small waves below and to the side
+      const x0 = flip ? box.x : box.x + box.w - W * .1, y0 = Math.min(H * .84, box.y + box.h + W * .05);
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); for (let k = 0; k <= 20; k++) { const px = x0 + k / 20 * W * .1, py = y0 + i * W * .016 + Math.sin(k / 20 * Math.PI * 4) * W * .004; if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py); } ctx.stroke(); }
+    } else if (kind === 'outline') { // a rounded outline running off one edge
+      const w = W * .28, h = H * .2, x = flip ? -W * .14 : W - w + W * .14, y = H * (.12 + (look % 3) * .2);
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, W * .05); ctx.stroke();
+    } else if (kind === 'vline') { // a thin vertical line near one side
+      const x = flip ? W * .07 : W * .93; ctx.beginPath(); ctx.moveTo(x, H * .3); ctx.lineTo(x, H * .74); ctx.stroke();
+    } else if (kind === 'dots') { // a dotted quarter-circle in a corner
+      const cx = flip ? W : 0, cy = flip ? H : 0, r = W * .14;
+      for (let i = 0; i <= 16; i++) { const an = (flip ? Math.PI : 0) + i / 16 * Math.PI / 2; ctx.beginPath(); ctx.arc(cx + Math.cos(an) * r, cy + Math.sin(an) * r, W * .0028, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.restore();
   }
   // A colour-blur day: the reference's own layout on a new field; the text colour is chosen from the field.
   function blurSpec(spec, t) {
@@ -4988,15 +5204,18 @@
     filmGrain(ctx, W, H, .35 + rnd() * .3);
   }
   // The card, sized like the reference's (60% of the width, centred), grown to fit the whisper.
-  async function drawNotesDay(ctx, d, text, W, H) {
+  async function drawNotesDay(ctx, d, text, W, H, q = {}) {
     drawCardBackground(ctx, d, W, H);
-    const YEL = '#f2c200', BAR = 'rgba(247,226,140,.78)', INK = '#3d2b1f', CARD = '#fffbf6';
+    const YEL = '#f2c200', BAR = 'rgba(247,226,140,.78)', CARD = '#fffbf6';
+    const INK = /^#[0-9a-f]{6}$/i.test(q.color || '') ? q.color : '#3d2b1f';
     const cx = W * .2, cw = W * .6, colX = W * .257, colW = W * .493;
-    await Promise.all([document.fonts.load('400 40px Lora'), document.fonts.load('400 40px Inter')]).catch(() => {});
+    if (q.font) await loadFontFamily(q.font);
+    const FACE = `${q.italic === 'italic' ? 'italic ' : ''}${q.weight || 400}`, FAM = `"${q.font || 'Lora'}"`, SC = clampN(q.size || 1, .6, 1.5); // the editor's font choice
+    await Promise.all([document.fonts.load(`${FACE} 40px ${FAM}`), document.fonts.load('400 40px Inter')]).catch(() => {});
     const words = text.replace(/\*/g, '').replace(/\s+/g, ' ').trim().split(' ');
-    let f = W * .031, lines = [];
-    for (; f > W * .019; f *= .94) {
-      ctx.font = `400 ${f}px Lora`;
+    let f = W * .031 * SC, lines = [];
+    for (; f > W * .019 * SC; f *= .94) {
+      ctx.font = `${FACE} ${f}px ${FAM}`;
       lines = []; let cur = '';
       for (const w of words) { const t = cur ? `${cur} ${w}` : w; if (ctx.measureText(t).width > colW * .94 && cur) { lines.push(cur); cur = w; } else cur = t; }
       if (cur) lines.push(cur);
@@ -5032,7 +5251,7 @@
     lines.forEach((ln, i) => {
       const y = y0 + i * pitch;
       ctx.fillStyle = BAR; ctx.fillRect(colX, y, colW, barH);
-      ctx.fillStyle = INK; ctx.font = `400 ${f}px Lora`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = INK; ctx.font = `${FACE} ${f}px ${FAM}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(ln, colX + colW / 2, y + barH * .54);
     });
     ctx.textAlign = 'left';
@@ -5073,6 +5292,57 @@
     'grass against blue sky', 'white silk fabric', 'candle flame dark', 'open book window light', 'lotus pond', 'feather soft light',
     'mountain lake dawn', 'tea cup window light', 'footprints in sand', 'lantern at dusk', 'old wooden door light', 'rain on window',
     'bare tree fog', 'full moon dusk sky', 'wildflowers at dusk', 'path through wheat field'];
+  // ---- "Soft floral" months -----------------------------------------------------
+  // Airy, high-key close-ups of pale flowers (the May look): translucent petals, white space, soft focus.
+  // Only photos that are already light and soft are used (no white wash is ever painted on); the whisper
+  // sits small in a soft serif, dusty rose, key words bold, in the calmest light part, left or right.
+  const PETAL_SCENES = ['white tulip', 'white orchid', 'magnolia', 'white rose', 'peony', 'calla lily', 'cherry blossom', 'white lily',
+    'anemone', 'hydrangea', 'ranunculus', 'sweet pea', 'white cosmos', 'gypsophila', 'lisianthus', 'pink tulip', 'white flower',
+    'pastel flowers', 'blush rose', 'apple blossom', 'white daisy', 'frangipani', 'pink orchid', 'white poppy'];
+  function petalScenes(seedText = '') {
+    let seed = [...seedText].reduce((a, ch) => (a * 53 + ch.charCodeAt(0)) >>> 0, 7);
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    return PETAL_SCENES.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+  // A light, soft photo (mostly pale, little contrast, not colourful): the May look. Cached per image.
+  function isHighKey(im) {
+    if (!im || !im.img) return false;
+    if (im._hk != null) return im._hk;
+    try {
+      const N = 32, c = document.createElement('canvas'); c.width = c.height = N;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im.img, 0, 0, N, N);
+      const d = x.getImageData(0, 0, N, N).data, L = [];
+      let sat = 0;
+      for (let i = 0; i < d.length; i += 4) { L.push(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]); sat += toHsl([d[i], d[i + 1], d[i + 2]])[1]; }
+      L.sort((a, b) => a - b);
+      const mean = L.reduce((a, b) => a + b, 0) / L.length, p20 = L[Math.floor(L.length * .2)];
+      im._hk = mean > 178 && p20 > 135 && sat / L.length < .42;
+    } catch { im._hk = false; }
+    return im._hk;
+  }
+  function petalSpec(spec, t) {
+    const ws = spec.whisper, ph = spec.photo || {};
+    return {
+      ...spec, uses_photo: true, overlays: [], shapes: [], labels: [],
+      photo: { ...ph, area: { x: 0, y: 0, w: 1, h: 1 }, shape: 'rect', corner_radius: 0, blur: 0, tint_opacity: 0, border_width: 0, brightness: 1.02, contrast: 1, saturation: Math.min(1, ph.saturation || 1), sepia: 0 },
+      // the May series' type: a soft serif, small, dusty rose, key words in bold
+      whisper: { ...ws, vertical: 'middle', line_height: 1.12, emphasis: 'bold', emphasis_font_family: 'Fraunces', emphasis_weight: 700, panel_opacity: 0, quote_marks: false, shadow: false,
+        style: { ...ws.style, font_family: 'Fraunces', font_weight: 300, italic: false, uppercase: false, color: '#8c4a4f', size: .036, letter_spacing: 0 } },
+      _petal: t,
+    };
+  }
+  // The calmest light part of the photo for the whisper: left or right, high or middle.
+  function petalBox(c, W, H, look) {
+    const spots = [{ x: .07, y: .2, w: .52, align: 'left' }, { x: .41, y: .2, w: .52, align: 'right' }, { x: .07, y: .36, w: .52, align: 'left' },
+      { x: .41, y: .36, w: .52, align: 'right' }, { x: .07, y: .5, w: .52, align: 'left' }, { x: .41, y: .5, w: .52, align: 'right' }];
+    let best = null;
+    spots.forEach((sp, k) => {
+      const r = { x: W * sp.x, y: H * sp.y, w: W * sp.w, h: H * .2 }, st = lumStats(c, r);
+      const cost = (st.hi - st.lo) + Math.max(0, 200 - st.mean) * .6 + ((k + look) % 3) * 4; // calm and light; a little variety
+      if (!best || cost < best.cost) best = { cost, r, align: sp.align };
+    });
+    return { ...best.r, align: best.align };
+  }
   const FILM_ACCENT_LIGHT = ['#ffcf8a', '#ffd9a0', '#ffb98a', '#a9d4ff', '#f7c6d9', '#c9f0b4'];
   const FILM_ACCENT_DARK = ['#c2551f', '#2f6fd6', '#b23a48', '#7a4fbf', '#c27a12', '#2f8a5a'];
   function filmScenes(seedText = '') {
@@ -5155,7 +5425,7 @@
     const sel = $('#monthMode');
     if (!sel || sel.dataset.touched) return;
     let mode = 'mix';
-    const byAi = { texture: 'tint', 'shadow-wall': 'shadow', 'notes-card': 'card', 'nature-photo': 'film', 'photo-template': 'same', 'colour-blur': 'blur', designs: 'mix' }[tpl.family && tpl.family.month_kind];
+    const byAi = { texture: 'tint', 'shadow-wall': 'shadow', 'notes-card': 'card', 'nature-photo': 'film', 'photo-template': 'same', 'colour-blur': 'blur', 'gradient-glow': 'glow', 'soft-floral': 'petal', designs: 'mix' }[tpl.family && tpl.family.month_kind];
     if (byAi === 'tint' && colourSpread(tpl.img) > 110) { sel.value = 'blur'; return; } // "one colour" but it holds several melting into each other: a colour blur
     if (byAi) { sel.value = byAi; return; } // the AI said which kind of month the reference starts
     try {
@@ -5564,14 +5834,22 @@
   }
 
   async function renderSpec({ spec: sp, tpl, im, v, text, W, H, logo, brand, edits = null, bare = false }) {
+    const fe = edits && edits.quote;
+    if (fe && (fe.font || fe.weight || fe.italic)) { // the editor's font choice
+      const s0 = sp.whisper.style;
+      sp = { ...sp, whisper: { ...sp.whisper,
+        ...(fe.font ? { emphasis_font_family: fe.font } : {}),
+        ...(fe.weight ? { emphasis_weight: Math.min(800, Math.max(+fe.weight + 200, 600)) } : {}),
+        style: { ...s0, ...(fe.font ? { font_family: fe.font } : {}), ...(fe.weight ? { font_weight: +fe.weight } : {}), ...(fe.italic ? { italic: fe.italic === 'italic' } : {}) } } };
+    }
     if (sp._tint && sp._tint.card) { // a Notes-card day: its own gradient, card and highlighted whisper
       const cc = document.createElement('canvas'); cc.width = W; cc.height = H;
       if (bare) drawCardBackground(cc.getContext('2d'), sp._tint, W, H); // WOT: the gradient alone
-      else await drawNotesDay(cc.getContext('2d'), sp._tint, text, W, H);
+      else await drawNotesDay(cc.getContext('2d'), sp._tint, (edits && edits.quote && edits.quote.text) || text, W, H, (edits && edits.quote) || {});
       return await toJpeg(cc);
     }
     const ws = sp.whisper, st = ws.style, hd = sp.header, quoteEdit = edits && edits.quote || {};
-    const textAlign = quoteEdit.align || ws.align;
+    let textAlign = quoteEdit.align || ws.align;
     const styles = [st, { ...st, font_family: ws.emphasis_font_family, font_weight: ws.emphasis_weight, italic: true }, hd.style, ...(sp.labels || []).map((l) => l.style)];
     await Promise.all([...new Set(styles.map((s) => s.font_family))].map(loadFontFamily));
     await Promise.all(styles.map((s) => document.fonts.load(specFont(s, 40)).catch(() => {})));
@@ -5688,7 +5966,8 @@
     }
     if (emphasis === 'color') o.emColor = /^#[0-9a-f]{6}$/i.test(ws.emphasis_color || '') ? ws.emphasis_color : specColor(ws.emphasis_color); // hex, so the readability check keeps it
     if (emphasis === 'highlight' || emphasis === 'underline') { o.mark = emphasis; o.markColor = specColor(ws.emphasis_color); }
-    let b = sp._film && withPhoto ? filmBox(c, W, H) : specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
+    let b = sp._film && withPhoto ? filmBox(c, W, H) : sp._petal && withPhoto ? petalBox(c, W, H, sp._petal.look || 0) : specBox(ws.box, W, H), lh = clampN(ws.line_height, 1, 2.2);
+    if (sp._petal && b.align && !quoteEdit.align) textAlign = b.align; // left or right, on the side the photo leaves free
     { const top = headerBottom(W, tpl) + W * .035; if (b.y < top) b = { ...b, h: Math.max(W * .12, b.h - (top - b.y)), y: top }; } // below the fixed header
     const manualTemplate = tpl && tpl.textManual && tpl.text;
     if (manualTemplate) {
@@ -5735,7 +6014,8 @@
     const th = L.lines.length * L.size * lh;
     let ty = ws.vertical === 'middle' ? b.y + (b.h - th) / 2 : ws.vertical === 'bottom' ? b.y + b.h - th : b.y;
     ty = clampN(ty, W * .02, H - th - W * .02);
-    const inkColor = /^#[0-9a-f]{6}$/i.test(quoteEdit.color || '') ? quoteEdit.color : st.color;
+    const userInk = pickedInk(quoteEdit, c, { x: b.x, y: ty, w: b.w, h: th });
+    const inkColor = userInk || st.color;
     let ink = specColor(inkColor), inkRgb = hexRgb(/^#[0-9a-f]{6}$/i.test(inkColor) ? inkColor : '#ffffff'), photoShadow = false;
     if (ws.panel_opacity > 0) {
       const p = L.size * .8;
@@ -5751,7 +6031,7 @@
         o.bgLum = relLum(inkRgb) > .5 ? 45 : 215; // the emphasis colour is made readable against the same
       }
     } else if (sp._tint && sp._tint.blur) { // a colour blur: a deep shade of the field (or white on a deep one), no scrim
-      if (!/^#[0-9a-f]{6}$/i.test(quoteEdit.color || '')) { const k = blurInk(c, { x: b.x, y: ty, w: b.w, h: th }); ink = k.ink; inkRgb = hexRgb(k.ink); }
+      if (!userInk) { const k = blurInk(c, { x: b.x, y: ty, w: b.w, h: th }); ink = k.ink; inkRgb = hexRgb(k.ink); }
     } else { // a new background may be brighter/darker than the template's: add a soft scrim if the text would get lost
       const l = regionLum(c, { x: b.x, y: ty, w: b.w, h: th });
       if (contrast(inkRgb, [l, l, l]) < 2.4) {
@@ -5771,6 +6051,7 @@
       ctx.restore();
     }, true); // a quote mark that would sit on the person is left out
     ctx.fillStyle = ink;
+    if (sp._tint && sp._tint.glow && !(edits && edits.quote && edits.quote.color)) { const acc = glowAccent(c, { x: b.x, y: ty, w: b.w, h: th }, toHex(inkRgb), sp._tint.look || 0); o.emColor = acc || toHex(inkRgb); }
     if (sp._film) { // the accent suits the ink and stands apart from the photo's own colour behind the text
       const set = relLum(inkRgb) > .5 ? FILM_ACCENT_LIGHT : FILM_ACCENT_DARK, bgc = regionColour(c, { x: b.x, y: ty, w: b.w, h: th }), [bh, bs] = toHsl(bgc);
       const dist = (h) => Math.abs(((toHsl(hexRgb(h))[0] - bh) % 360 + 540) % 360 - 180);
@@ -5782,6 +6063,7 @@
     if (ws.shadow || photoShadow) { ctx.shadowColor = photoShadow ? 'rgba(0,0,0,.5)' : 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * (photoShadow ? .012 : .008); ctx.shadowOffsetY = W * .0015; }
     drawRich(ctx, L, b.x, ty, b.w, textAlign, pf, lh, o);
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    if (sp._tint && sp._tint.glow) drawOrnament(ctx, sp._tint.ornament, { x: b.x, y: ty, w: b.w, h: th }, toHex(inkRgb), W, H, sp._tint.look || 0); // not on the WOT
     if (handMarks && o.boxes && o.boxes.length) penMarks(ctx, o.boxes, L.size, o.boxes.find((x) => !x.em)?.ink || o.boxes[0].ink, (sp._film && sp._film.look) || v.c || 0);
     ctx.letterSpacing = '0px';
 
@@ -5992,7 +6274,8 @@
 
   async function renderStyled({ style, pat, im, v, text, W, H, logo, brand, place, edits = null }) {
     const quoteEdit = edits && edits.quote || {};
-    const pf = STYLE_FONTS[style.font];
+    if (quoteEdit.font) await loadFontFamily(quoteEdit.font);
+    const pf = fontEdit(STYLE_FONTS[style.font], quoteEdit);
     const tone = PATTERN_TONES[v.c % PATTERN_TONES.length];
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('600 20px Inter'), document.fonts.load('500 20px Inter'), document.fonts.load('700 20px Inter'), document.fonts.load('600 20px Poppins'), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('600 20px "Cormorant Garamond"')]);
     const words = parseWhisper(text), opts = emphasisOptions(words);
@@ -6056,7 +6339,7 @@
     d.accentHex = toHex(acc); d.accent = d.accentHex;
     if (style.id === 'glass') { d.snapshot = document.createElement('canvas'); d.snapshot.width = W; d.snapshot.height = H; d.snapshot.getContext('2d').drawImage(c, 0, 0); }
     const over = !style.decorate ? {} : style.id === 'quote' ? drawClear(ctx, W, H, sg.avoid, [], (x) => style.decorate(x, d), true).ret || {} : style.decorate(ctx, d) || {}; // a quote mark on the person is left out
-    const ink = /^#[0-9a-f]{6}$/i.test(quoteEdit.color || '') ? quoteEdit.color : over.ink || d.ink;
+    const ink = pickedInk(quoteEdit, c, { x: tx, y: ty, w: tw, h: th }) || over.ink || d.ink;
     const shadow = over.shadow !== undefined ? over.shadow : relLum(hexRgb(ink)) > .5;
     d.ink = ink;
 
@@ -6527,15 +6810,17 @@
     return [...images, ...state.nature.stock, ...seriesPainted()].filter((im) => !(T.skip && T.skip(im, W, H)) && (T.id === 'band' || !(seriesArea(im, W, H) && !seriesArea(im, W, H).box))); // no free space beside him: the colour band only
   }
   async function renderSeries({ T, im, v, text, W, H, edits = null }) {
-    const pf = seriesFont(T.fonts[v.f % T.fonts.length]);
+    if (edits && edits.quote && edits.quote.font) await loadFontFamily(edits.quote.font);
+    const pf = fontEdit(seriesFont(T.fonts[v.f % T.fonts.length]), edits && edits.quote); // the editor's font choice
     await Promise.all([document.fonts.load(richFont(pf, false, 40)), document.fonts.load(richFont(pf, true, 40)), document.fonts.load('500 40px "Playfair Display"'), document.fonts.load('500 30px Inter')]).catch(() => {});
     const words = parseWhisper(text), opts = emphasisOptions(words), emph = opts[v.a % opts.length];
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d');
-    ctx.__resultEdit = edits && edits.quote || null;
+    ctx.__resultEdit = edits && edits.quote ? { ...edits.quote, size: 1 } : null; // the size is fitted below, not stretched afterwards
+    const scale = clampN((edits && edits.quote && edits.quote.size) || 1, .6, 1.5);
     const fit = (w, h, max, min, lh) => {
-      let L = layoutRich(ctx, words, emph, pf, w, h, Math.round(W * max), Math.round(W * min), lh);
-      if (!L.fits) L = layoutRich(ctx, words, emph, pf, w, h * 1.35, Math.round(W * max), Math.round(W * .02), lh);
+      let L = layoutRich(ctx, words, emph, pf, w, h, Math.round(W * max * scale), Math.round(W * min), lh);
+      if (!L.fits) L = layoutRich(ctx, words, emph, pf, w, h * 1.35, Math.round(W * max * scale), Math.round(W * .02), lh);
       return { L, lh, h: L.lines.length * L.size * lh };
     };
     const S = { W, H, ctx, c, im, pf, alt: v.c % 2, rnd: srnd(`${T.id}|${im.id}|${v.c}|${v.f}`), fit };
@@ -6836,7 +7121,7 @@
         ? 0 // each design first in its own colourway, as the AI designed it
         : 1 + ((src.idx + v.c - 1) % (MONTHLY_PALETTES.length - 1));
       const masterHasShapes = (src.pat.ref.family.variations[0]?.shapes || []).length > 0;
-      const variantSpec = v.tint && v.tint.blur ? blurSpec(src.spec, v.tint) : v.tint && v.tint.film ? filmSpec(src.spec, v.tint) : v.tint && v.tint.shadow ? shadowSpec(src.spec, v.tint) : v.tint ? { ...src.spec, _surface: true, _tint: v.tint } : { ...(v.month ? (v.cw >= 0 ? applyColourway(src.spec, v.cw) : monthShadeSpec(src.spec, v.c)) : monthlyPaletteSpec(src.spec, paletteIndex, v.c, masterHasShapes)), _surface: src.idx === 0 && !(v.cw >= 0) }; // a month: the design's own colours, then shades of them; only the template itself keeps the reference's real surface
+      const variantSpec = v.tint && v.tint.petal ? petalSpec(src.spec, v.tint) : v.tint && v.tint.glow ? glowSpec(src.spec, v.tint) : v.tint && v.tint.blur ? blurSpec(src.spec, v.tint) : v.tint && v.tint.film ? filmSpec(src.spec, v.tint) : v.tint && v.tint.shadow ? shadowSpec(src.spec, v.tint) : v.tint ? { ...src.spec, _surface: true, _tint: v.tint } : { ...(v.month ? (v.cw >= 0 ? applyColourway(src.spec, v.cw) : monthShadeSpec(src.spec, v.c)) : monthlyPaletteSpec(src.spec, paletteIndex, v.c, masterHasShapes)), _surface: src.idx === 0 && !(v.cw >= 0) }; // a month: the design's own colours, then shades of them; only the template itself keeps the reference's real surface
       return {
         src, text, font: { weight: st.font_weight, family: st.font_family },
         editDefaults: { align: variantSpec.whisper.align, color: variantSpec.whisper.style.color },
@@ -7288,6 +7573,7 @@
     let list = own.length ? own : cands;
     const fresh = list.filter((s) => !(s.im && s.im.own)); // not the reference's own photo (its old quote may show through)
     if (fresh.length) list = fresh;
+    if ($('#monthMode').value === 'petal') { const light = list.filter((s) => isHighKey(s.im)); if (light.length) list = light; } // only airy, light photos
     const uses = (m, k) => m.get(k) || 0;
     const exBg = exclude ? monthBg(exclude)[1] : null;
     const past = list.filter((s) => usedBefore(s.im));
@@ -7303,8 +7589,15 @@
       // when they are fresh (the template's on day 1), otherwise the least-used colourway that is.
       let cw = -1, fam = null, tint = null;
       if (mode === 'film' && s.spec && s.idx === 0 && s.spec.uses_photo) tint = { film: true, look: n }; // a new nature photo each day, the January look
+      else if (mode === 'petal' && s.spec && s.idx === 0 && s.spec.uses_photo) tint = { petal: true, look: n }; // a new airy flower photo each day, the May look
       else if (mode === 'card' && s.spec && s.idx === 0) { // a Notes card on a new gradient each day
         const plan = ctx.cardPlan = ctx.cardPlan || planCards((ctx.days || 31) + 8, ctx.seed || '');
+        if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { ...plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; }
+        else tint = plan[n];
+      } else if (mode === 'glow' && s.spec && s.idx === 0) { // a new bright grainy glow each day
+        const tp = ctx.glowPlans = ctx.glowPlans || new Map();
+        if (!tp.has(s.pat.ref)) tp.set(s.pat.ref, planGlows(s.pat.ref, (ctx.days || 31) + 8, ctx.seed || ''));
+        const plan = tp.get(s.pat.ref);
         if (exclude) { ctx.spare = (ctx.spare || 0) + 1; tint = { ...plan[(ctx.days || 31) + ((ctx.spare - 1) % 8)], look: n + 40 * ctx.spare }; }
         else tint = plan[n];
       } else if (mode === 'blur' && s.spec && s.idx === 0) { // a new soft colour blur each day
@@ -7341,7 +7634,7 @@
       if (!job) continue;
       let r;
       try { r = await runJob(job); } catch (e) { console.error(`Day ${n + 1} failed:`, e); continue; }
-      if (c && (!tint || tint.film)) { if (ctx.coarse.has(c)) ctx.reused++; ctx.coarse.set(c, uses(ctx.coarse, c) + 1); ctx.fine.set(f, uses(ctx.fine, f) + 1); }
+      if (c && (!tint || tint.film || tint.petal)) { if (ctx.coarse.has(c)) ctx.reused++; ctx.coarse.set(c, uses(ctx.coarse, c) + 1); ctx.fine.set(f, uses(ctx.fine, f) + 1); }
       if (s.spec || !c) ctx.concept.set(srcId(s), turn + 1);
       if (fam) { // remember the colour family the day really shows
         (ctx.fams = ctx.fams || []).push(await imageFamily(r.blob).catch(() => fam));
@@ -7396,17 +7689,19 @@
         if (err) setStatus(`AI could not check the photos (${err}) — using the built-in check instead.`, true);
       }
       // Enough different backgrounds for every day.
-      if (!driveOnly(images) && !['tint', 'shadow', 'card', 'blur'].includes($('#monthMode').value)) {
+      state.photoLimited = false;
+      if (!driveOnly(images) && !['tint', 'shadow', 'card', 'blur', 'glow'].includes($('#monthMode').value)) {
         const mix = $('#monthMode').value === 'mix';
         for (const t of state.templates.filter((t) => t.on && t.family && t.aiState === 'done' && (mix ? t.family.variations.some((x) => x.uses_photo) : t.family.variations[0]?.uses_photo))) {
           // photos needed: one per day that uses a photo design
           const vars = t.family.variations, need = mix ? Math.ceil(N * vars.filter((x) => x.uses_photo).length / vars.length) : N;
           // the template's own scenes first, then calm scenes that suit the month's whispers
-          const scenes = $('#monthMode').value === 'film' ? filmScenes(monthText)
+          const scenes = $('#monthMode').value === 'petal' ? petalScenes(monthText) : $('#monthMode').value === 'film' ? filmScenes(monthText)
             : $('#monthMode').value === 'same' ? [...new Set([...(t.family.scenes || []).map((x) => x.query), ...scenesFor(monthText), ...filmScenes(monthText).slice(0, 4), ...CINEMA_SCENES])]
             : [...new Set([...(t.family.scenes || []).map((x) => x.query), ...scenesFor(monthText)])];
-          const have = () => [...images, ...(t.stock || [])].filter((im) => !usedBefore(im)).length; // photos not used in a past month
-          for (let round = 0; round < 10 && have() < need; round++) {
+          const petal = $('#monthMode').value === 'petal';
+          const have = () => [...images, ...(t.stock || [])].filter((im) => !usedBefore(im) && (!petal || isHighKey(im))).length; // photos not used in a past month (light, airy ones for Soft floral)
+          for (let round = 0; round < 10 && have() < need && !state.photoLimited; round++) {
             setStatus(`Finding ${need} different photo backgrounds for the month (${have()} so far)…`);
             const batch = Array.from({ length: Math.min(10, scenes.length) }, (_, i) => scenes[(round * 10 + i) % scenes.length]);
             await findScenePhotos(t, true, { scenes: [...new Set(batch)] }).catch((e) => console.warn('Month backgrounds:', e));
@@ -7438,7 +7733,8 @@
       setStatus(`Whole month ready: ${at} of ${N} days, all approved — check them, then press Download ZIP.`
         + (failed ? ` ${failed} day${failed > 1 ? 's' : ''} could not be drawn.` : '')
         + (archive.count ? ` Checked against ${archive.count} past posts${ctx.skippedPast ? ` — ${ctx.skippedPast} backgrounds used before were left out` : ''}.` : '')
-        + (ctx.reused ? ` ${ctx.reused} day${ctx.reused > 1 ? 's' : ''} reuse a photo or scene in another look (not enough different backgrounds) — add more photos for fully different ones.` : ''), !!failed);
+        + (state.photoLimited ? ' The free photo search has used up its searches for today, so fewer new photos were found — add PEXELS_API_KEY (free at pexels.com/api) to .env, or try again tomorrow.' : '')
+        + (ctx.reused ? ` ${ctx.reused} day${ctx.reused > 1 ? 's' : ''} reuse a photo or scene in another look (not enough different backgrounds) — add more photos for fully different ones.` : ''), !!failed || !!state.photoLimited);
     } finally { lock(false); }
   }
   $('#generateMonthBtn').onclick = generateMonth;
@@ -7482,6 +7778,7 @@
   const resultEditModal = $('#resultEditor');
   const resultEditControls = {
     quoteText: $('#editQuoteText'), quoteX: $('#editQuoteX'), quoteY: $('#editQuoteY'), quoteAlign: $('#editQuoteAlign'), quoteColor: $('#editQuoteColor'), quoteSize: $('#editQuoteSize'),
+    quoteFont: $('#editQuoteFont'), quoteWeight: $('#editQuoteWeight'), quoteItalic: $('#editQuoteItalic'), applyAll: $('#editApplyAll'),
     headerText: $('#editHeaderText'), headerX: $('#editHeaderX'), headerY: $('#editHeaderY'), logoX: $('#editLogoX'), logoY: $('#editLogoY'),
   };
   const resultEditPairs = [['quoteX', 'editQuoteXValue'], ['quoteY', 'editQuoteYValue'], ['quoteSize', 'editQuoteSizeValue'], ['headerX', 'editHeaderXValue'], ['headerY', 'editHeaderYValue'], ['logoX', 'editLogoXValue'], ['logoY', 'editLogoYValue']];
@@ -7503,6 +7800,10 @@
     resultEditControls.quoteAlign.value = saved.quote.align || r.editDefaults?.align || 'left';
     resultColorChanged = !!saved.quote.color;
     resultEditControls.quoteColor.value = saved.quote.color || r.editDefaults?.color || '#ffffff';
+    resultEditControls.quoteFont.value = saved.quote.font || '';
+    resultEditControls.quoteWeight.value = saved.quote.weight ? String(saved.quote.weight) : '';
+    resultEditControls.quoteItalic.value = saved.quote.italic || '';
+    resultEditControls.applyAll.checked = false;
     $('#resultEditPreview').src = r.url;
     resultEditModal.hidden = false;
   }
@@ -7519,6 +7820,7 @@
         dx: Number(resultEditControls.quoteX.value) / 100, dy: Number(resultEditControls.quoteY.value) / 100,
         align: resultAlignChanged ? resultEditControls.quoteAlign.value : null, size: Number(resultEditControls.quoteSize.value) / 100,
         color: resultColorChanged ? resultEditControls.quoteColor.value : null,
+        font: resultEditControls.quoteFont.value || null, weight: resultEditControls.quoteWeight.value || null, italic: resultEditControls.quoteItalic.value || null,
       },
       header: { text: resultEditControls.headerText.value.trim(), dx: Number(resultEditControls.headerX.value) / 100, dy: Number(resultEditControls.headerY.value) / 100 },
       logo: { dx: Number(resultEditControls.logoX.value) / 100, dy: Number(resultEditControls.logoY.value) / 100 },
@@ -7529,9 +7831,22 @@
       const url = URL.createObjectURL(blob), oldUrl = r.url;
       r.blob = blob; r.url = url; r.editValues = edits; r.text = edits.quote.text; r.print = await fingerprint(blob);
       URL.revokeObjectURL(oldUrl);
+      if (resultEditControls.applyAll.checked) { // the same font, colour and size on every other image (each keeps its own text and positions)
+        const q = edits.quote, others = state.results.filter((x) => x !== r && x.renderWithEdits);
+        resultEditModal.hidden = true;
+        for (const [i, x] of others.entries()) {
+          setStatus(`Applying the font, colour and size to all images… ${i + 1} of ${others.length}`);
+          const own = x.editValues || { quote: { text: x.text }, header: {}, logo: {} };
+          const e2 = { ...own, quote: { ...own.quote, text: own.quote.text ?? x.text, font: q.font, weight: q.weight, italic: q.italic, color: q.color, colorAll: !!q.color, size: q.size } }; // the colour only where it reads
+          try {
+            const b2 = await x.renderWithEdits(e2), u2 = URL.createObjectURL(b2), old2 = x.url;
+            x.blob = b2; x.url = u2; x.editValues = e2; x.print = await fingerprint(b2); URL.revokeObjectURL(old2);
+          } catch (e) { console.error('Could not restyle an image:', e); }
+        }
+      }
       resultEditModal.hidden = true; editingResult = null;
       renderResults(); renderApproved();
-      setStatus('Edits applied to this image.');
+      setStatus(resultEditControls.applyAll.checked ? 'Edits applied; the font, colour and size are now on all images.' : 'Edits applied to this image.');
     } catch (err) {
       console.error('Could not apply image edits:', err);
       setStatus(`Could not apply edits (${err.message || err}).`, true);

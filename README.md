@@ -11,6 +11,7 @@ Keys go in a `.env` file next to `server.js` (it is git-ignored and loaded by `n
 ```
 GEMINI_API_KEY=...          # free, from aistudio.google.com
 ANTHROPIC_API_KEY=sk-ant-...  # optional, used first when the account has credits
+PEXELS_API_KEY=...          # optional but recommended, free from pexels.com/api (photo backgrounds)
 ```
 Open http://localhost:3000 (needs Node 18+).
 
@@ -21,8 +22,8 @@ The page is served from `public/`; all `/api/*` routes run in one Vercel functio
 npx vercel login
 npx vercel --prod
 ```
-Then in the Vercel project → Settings → Environment Variables add `GEMINI_API_KEY` (and `ANTHROPIC_API_KEY` if
-used) and deploy again. `.env` is never uploaded (`.vercelignore`). Note: anyone with the link can use the app,
+Then in the Vercel project → Settings → Environment Variables add `GEMINI_API_KEY` (and `ANTHROPIC_API_KEY` /
+`PEXELS_API_KEY` if used) and deploy again. `.env` is never uploaded (`.vercelignore`). Note: anyone with the link can use the app,
 and its AI calls use your keys.
 
 ## AI designer
@@ -32,7 +33,9 @@ It works out the series identity (header style, logo, typeface, emphasis, margin
 **8 designs**: the first is your template itself, the other 7 are new ideas in the same series — gradients,
 a glowing circle, watercolour, paper, a card, a full photo with a fade, a split photo, an arch-framed photo.
 It also suggests 10 photo scenes that suit the series (e.g. "misty mountains", "desert dunes", "sunset sky").
-The app searches free CC0 / public-domain photos for each scene (Openverse — no key, no credit needed),
+The app searches free photos for each scene: Pexels when `PEXELS_API_KEY` is set (200 searches an hour,
+best for soft flower close-ups), otherwise free CC0 / public-domain photos from Openverse (no key, but only
+about 10 searches a day — the app says so when they run out),
 and the AI looks at all candidates next to your template and keeps the realistic, calm ones with room for
 the text (no drawings, people, cars, frames…). **Your template's own layout is shown first on all these
 different backgrounds**; the other layouts follow with "More ideas". Your own photos are used too, and lead.
@@ -63,7 +66,8 @@ Code: `design-spec.js` (prompt + schema), `renderSpec()` in `public/app.js` (dra
      ("SADGURU WHISPERS" + logo) and labels (attribution, website, handle) move to the nearest free spot if
      they would touch him, and a decorative quote mark is left out rather than drawn on him (`drawClear()`). (Code: `/api/find-people`, `analyzePeople()`,
      `relocateText()` in `public/app.js`.)
-3. **Reference designs → Add reference**: upload one or more finished posts (e.g. your Sadguru Whispers
+3. **Reference designs → Add reference** (or paste a Google Drive link under it: a shared image file,
+   or a folder, whose first 4 images are used): upload one or more finished posts (e.g. your Sadguru Whispers
    posts). Every idea then follows that **pattern** — no other layouts:
    full-bleed photo with a soft matte look and folded-paper texture, the header (logo + "SADGURU
    WHISPERS") cut out of the reference, and the whisper in a light sans with the key phrase in bold italic.
@@ -137,6 +141,17 @@ Change the whisper and press Generate again to make more — approved images are
    same typography, logo, header and fold creases, on a new calm, cinematic photo every day (misty
    forests, a hand writing, incense smoke, hands at sunset, water drops, candles, roads, light rays,
    blossom, …, picked to suit the month's whispers; never one a past month used).
+   A *Gradient glow* mode is for a bright, grainy gradient glow as the reference (the February 2026
+   look): a new glow every day (28 colour sets × a sun-like glow, a two-colour wash, a mottled field,
+   pastel mist, a soft orb on white, a flowing ribbon, a wide ellipse glow or an aurora), a small
+   condensed serif whisper (Instrument Serif) whose key phrase is in a second colour, its place changing
+   from day to day (mostly centred), and one thin line ornament (concentric arcs, a sparkle star, corner
+   brackets, a ring, a short rule, waves, a rounded outline, a vertical line or a dotted curve; none on the WOT).
+   A *Soft floral* mode is for an airy, light flower close-up as the reference (the May 2026 look): a new
+   pale flower photo every day (tulips, orchids, magnolia, peonies, calla lilies, blossom…; only photos
+   that are already light and soft are used, no white wash is painted on), the whisper small in a soft
+   serif (Fraunces) in dusty rose with its key words bold, in the calmest light part, left or right.
+   It needs many photo searches, so a `PEXELS_API_KEY` is recommended (see the start of this file).
    A *Colour blur* mode is for a soft, grainy, out-of-focus blur of colours as the reference (the
    December 2026 look): a new blur every day, painted fresh (32 colour mixes × painterly swashes,
    drifting blobs, a light flare from a corner, long-exposure bands or a soft sweep; a new order every
@@ -162,7 +177,7 @@ Change the whisper and press Generate again to make more — approved images are
    teal mist, blush, midnight, golden sand, rose, mint lemon, plum) that recolours background, text, key
    phrase and motifs together (`COLOURWAYS`, `applyColourway()`). For a month it asks once more for 8 further new
    designs (16 in all). Days use the designs in turn.
-   Press **Generate whole month** → one image per row (Day 1…30), each on a **different background**: a different photo for every day while there are enough (your photos,
+   Press **Generate month** (at the bottom of the panel, beside **Generate ideas**, which makes ideas for the single whisper) → one image per row (Day 1…30), each on a **different background**: a different photo for every day while there are enough (your photos,
    then free CC0 photos the app keeps finding until there is one per day), then other looks of them and
    painted scenes. A reference that is not a photo design gets a different colourway each day.
    The AI checks photos once for the whole month (not once per day).
@@ -174,6 +189,10 @@ Change the whisper and press Generate again to make more — approved images are
    this browser and never used again (`rememberUsed()`).
 4. All days are approved automatically; **Another** on a day swaps in a background no other day uses.
    **Download ZIP** gives PNGs named `yyyy.mm.dd whisper text.png`, dated the day of the download.
+   **Edit** on an image changes its whisper's font (24 Google fonts), weight (light to bold),
+   upright / italic, colour and size. Tick "Use this font, colour and size on all generated images"
+   to restyle every image at once; each keeps its own text and position, and on an image where the
+   chosen colour would not be readable it keeps its own readable colour.
    With every image comes its WOT ("without text"): the same background — same photo and crop,
    colours, grain, shadows and folds — with no whisper, header, logo or divider line, named
    `yyyy.mm.dd WOT whisper text.png`. WOTs are drawn when the ZIP is made (`runBare` / `bare`).

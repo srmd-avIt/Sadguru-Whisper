@@ -47,6 +47,30 @@ async function listDriveFolder(id, depth = 0, seen = new Set()) {
   return files;
 }
 
+// Pexels (free API key in PEXELS_API_KEY, 200 searches an hour): high-quality photos, free to use.
+const pexelsKey = () => (process.env.PEXELS_API_KEY || '').trim();
+async function pexelsSearch(q, page) {
+  const r = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=20&page=${page}`, { headers: { authorization: pexelsKey(), 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+  if (r.status === 429) { const e = new Error('Pexels limit reached'); e.limited = true; throw e; }
+  if (!r.ok) throw new Error(`Pexels answered ${r.status}`);
+  const d = await r.json();
+  return (d.photos || []).filter((x) => Math.min(x.width, x.height) >= 700).map((x) => {
+    const id = `px-${x.id}`;
+    photoUrls.set(id, (x.src && (x.src.large2x || x.src.original)) || '');
+    return { id, title: x.alt || '', creator: x.photographer || '', source: 'pexels', license: 'pexels' };
+  });
+}
+async function pexelsPhoto(id) {
+  if (photoUrls.get(id)) return photoUrls.get(id);
+  const m = id.match(/^px-(\d+)$/);
+  if (!m || !pexelsKey()) return null;
+  const r = await fetch(`https://api.pexels.com/v1/photos/${m[1]}`, { headers: { authorization: pexelsKey(), 'user-agent': UA }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) return null;
+  const x = await r.json(), u = x.src && (x.src.large2x || x.src.original);
+  if (u) photoUrls.set(id, u);
+  return u || null;
+}
+
 // The file URL of an Openverse photo (CC0 / public domain only), from the cache or the API.
 async function openversePhoto(id) {
   if (photoUrls.has(id)) return photoUrls.get(id);
@@ -126,15 +150,27 @@ async function route(req, res, url) {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
     const page = Math.min(20, Math.max(1, Math.round(Number(url.searchParams.get('page')) || 1)));
     if (!q) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"q required"}'); }
+    let limited = false;
+    if (pexelsKey()) { // Pexels first when there is a key; Openverse if it fails
+      try {
+        const photos = await pexelsSearch(q, page);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ photos }));
+      } catch (e) { limited = !!e.limited; console.warn('Pexels:', e.message); }
+    }
     try {
       const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=cc0,pdm&excluded_source=stocksnap,rawpixel&category=photograph&page_size=20&page=${page}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+      if (r.status === 429) { // Openverse without an account: 10 searches a day
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ photos: [], limited: true, error: 'The free photo search has used up its searches for today.' }));
+      }
       const d = await r.json();
       const photos = (d.results || []).filter((x) => x.url && !/rawpixel/i.test(`${x.source} ${x.provider} ${x.url}`) && (!x.width || Math.min(x.width, x.height) >= 700)).map((x) => {
         photoUrls.set(x.id, x.url);
         return { id: x.id, title: x.title || '', creator: x.creator || '', source: x.source, license: x.license };
       });
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ photos }));
+      return res.end(JSON.stringify({ photos, ...(limited && !photos.length ? { limited } : {}) }));
     } catch {
       res.writeHead(502, { 'content-type': 'application/json' });
       return res.end('{"error":"Photo search is not reachable right now."}');
@@ -142,11 +178,14 @@ async function route(req, res, url) {
   }
   if (url.pathname === '/api/photo') { // download a photo found above (by id, so only search results can be fetched)
     const id = url.searchParams.get('id') || '';
-    const src = await openversePhoto(id).catch(() => null);
+    const px = id.startsWith('px-');
+    const src = await (px ? pexelsPhoto(id) : openversePhoto(id)).catch(() => null);
     if (!src) { res.writeHead(404); return res.end('Unknown photo'); }
     try {
-      // the original; if it is too big to send (Vercel's limit), Openverse's resized copy
-      for (const u of [src, `https://api.openverse.org/v1/images/${id}/thumb/?full_size=true`, `https://api.openverse.org/v1/images/${id}/thumb/`]) {
+      // the original; if it is too big to send (Vercel's limit), a resized copy
+      const urls = px ? [src, src.replace(/\?.*$/, '?auto=compress&cs=tinysrgb&w=1600'), src.replace(/\?.*$/, '?auto=compress&cs=tinysrgb&w=1200')]
+        : [src, `https://api.openverse.org/v1/images/${id}/thumb/?full_size=true`, `https://api.openverse.org/v1/images/${id}/thumb/`];
+      for (const u of urls) {
         const r = await fetch(u, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(45000) });
         const type = r.headers.get('content-type') || '';
         if (!r.ok || !type.startsWith('image/')) continue;

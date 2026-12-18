@@ -71,11 +71,12 @@
             <option value="tint">The reference itself, a new colour each day (paper / texture)</option>
             <option value="film">Nature photo: a new nature photo each day, film grain, key phrase in colour</option>
             <option value="card">Notes card: the whisper highlighted in a Notes card on a new gradient each day</option>
+            <option value="petal">Soft floral: a new airy, light flower close-up each day, small soft serif whisper in dusty rose, key words bold</option>
+            <option value="glow">Gradient glow: a bright grainy glow of new colours each day, small serif whisper, key phrase in colour, a thin line ornament</option>
             <option value="blur">Colour blur: a soft grainy blur of new colours each day, the reference's text layout kept</option>
             <option value="shadow">Light and shadow on a wall: a new wall colour and plant / window shadow each day</option>
           </select>
         </label>
-        <button class="btn secondary lg block" id="generateMonthBtn" data-icon="sparkles" disabled>Generate whole month</button>
       </section>
 
       <section class="step">
@@ -114,6 +115,13 @@
             <input type="file" id="tplInput" accept="image/*" multiple aria-label="Add reference images" />
           </label>
         </div>
+        <div class="ref-link">
+          <label for="tplLink" class="label">Or from Google Drive <span class="label-note">· a shared image link or folder link</span></label>
+          <div class="ref-link-row">
+            <input type="url" id="tplLink" placeholder="https://drive.google.com/file/d/…" />
+            <button type="button" class="btn secondary small" id="tplLinkBtn">Add</button>
+          </div>
+        </div>
         <label class="field">Visual direction (optional)
           <textarea id="designPrompt" rows="3" maxlength="2000" placeholder="Example: Keep the soft shadow texture, use muted sage and warm cream, and leave generous open space around the quote."></textarea>
         </label>
@@ -144,7 +152,11 @@
       </section>
 
       <div class="panel-foot">
-        <button class="btn primary lg block" id="startBtn" data-icon="sparkles">Generate ideas</button>
+        <div class="gen-buttons">
+          <button class="btn primary lg" id="startBtn" data-icon="sparkles" title="Ideas for the whisper typed in step 1">Generate ideas</button>
+          <button class="btn secondary lg" id="generateMonthBtn" data-icon="calendar" disabled title="Generate whole month: one image per whisper in the month's sheet — upload or load the sheet in step 1 first">Generate month</button>
+        </div>
+        <p class="hint gen-hint"><b>Generate ideas</b>: several designs for one whisper · <b>Generate month</b>: one image per day from the month's sheet</p>
         <p class="status" id="status" role="status" aria-live="polite"></p>
       </div>
     </aside>
@@ -283,6 +295,38 @@
           <label class="field">Text color<input id="editQuoteColor" type="color" /></label>
         </div>
         <label class="field">Text size <output id="editQuoteSizeValue">100%</output><input id="editQuoteSize" type="range" min="60" max="150" value="100" /></label>
+        <div class="row">
+          <label class="field">Font<select id="editQuoteFont">
+            <option value="">As designed</option>
+            <option value="Poppins">Poppins</option>
+            <option value="Montserrat">Montserrat</option>
+            <option value="Lato">Lato</option>
+            <option value="Open Sans">Open Sans</option>
+            <option value="Raleway">Raleway</option>
+            <option value="Nunito">Nunito</option>
+            <option value="Josefin Sans">Josefin Sans</option>
+            <option value="Jost">Jost</option>
+            <option value="Inter">Inter</option>
+            <option value="Quicksand">Quicksand</option>
+            <option value="Lora">Lora</option>
+            <option value="Playfair Display">Playfair Display</option>
+            <option value="Cormorant Garamond">Cormorant Garamond</option>
+            <option value="EB Garamond">EB Garamond</option>
+            <option value="Libre Baskerville">Libre Baskerville</option>
+            <option value="Merriweather">Merriweather</option>
+            <option value="Fraunces">Fraunces</option>
+            <option value="Instrument Serif">Instrument Serif</option>
+            <option value="DM Serif Display">DM Serif Display</option>
+            <option value="Crimson Text">Crimson Text</option>
+            <option value="Dancing Script">Dancing Script</option>
+            <option value="Great Vibes">Great Vibes</option>
+            <option value="Caveat">Caveat</option>
+            <option value="Sacramento">Sacramento</option>
+          </select></label>
+          <label class="field">Weight<select id="editQuoteWeight"><option value="">As designed</option><option value="300">Light</option><option value="400">Regular</option><option value="500">Medium</option><option value="600">Semi-bold</option><option value="700">Bold</option></select></label>
+          <label class="field">Style<select id="editQuoteItalic"><option value="">As designed</option><option value="normal">Upright</option><option value="italic">Italic</option></select></label>
+        </div>
+        <label class="check"><input id="editApplyAll" type="checkbox" /> Use this font, colour and size on <b>all</b> generated images</label>
         <h4>Header position</h4>
         <label class="field">Header text<input id="editHeaderText" type="text" /></label>
         <div class="row">
@@ -294,7 +338,7 @@
           <label class="field">Left / right <output id="editLogoXValue">0%</output><input id="editLogoX" type="range" min="-35" max="35" value="0" /></label>
           <label class="field">Up / down <output id="editLogoYValue">0%</output><input id="editLogoY" type="range" min="-35" max="35" value="0" /></label>
         </div>
-        <p class="hint">Changes affect only this generated image. Text will auto-fit inside its layout.</p>
+        <p class="hint">Changes affect only this generated image (unless “all” is ticked). Text will auto-fit inside its layout.</p>
         <div class="modal-actions">
           <button class="btn secondary" id="resultEditCancel">Cancel</button>
           <button class="btn primary" id="resultEditSave" data-icon="check">Apply changes</button>
